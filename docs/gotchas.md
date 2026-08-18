@@ -1,0 +1,47 @@
+# Gotchas — the invariant ledger
+
+> **RULE: before modifying ANY subsystem, grep this file for it and read the matching
+> entries.** These are load-bearing invariants — most were written after something broke
+> on a live node, and many end with an explicit "don't do X" that a future change would
+> otherwise walk straight into.
+
+- **`session_init` is not an `Event`.** The gateway synthesizes
+  `{"type":"session_init","session_id","history"}` (`make_session_init`).
+  `from_str::<Event>` fails on it. ui-slint handles it as raw JSON *before* typed
+  dispatch. **Don't** feed every WS text frame to `Event`.
+
+- **`user_approval` without `nonce` never grants.** Zero / missing / mismatched
+  nonce is ignored and does **not** consume the pending entry. Pre-nonce examples
+  in older docs are traps. **Don't** send `{action, granted}` alone.
+
+- **`needs_approval` is always false.** The supervisor emits `approval_pending`
+  when policy says Ask. **Don't** wait on the flag on `tool_requested`.
+
+- **`tool_result.call` is a bare number.** `tool_requested.call` is a `ToolCall`
+  object. The result has no tool name. **Don't** read `call.tool` on a result.
+
+- **`/api/media` is USB, not artwork.** Images come from
+  `/api/workspace/download`. **Don't** invent `/api/media/{id}`.
+
+- **HMD voice is client-side.** `POST /api/tts` and `POST /api/transcribe`.
+  `/api/speak` and `/api/record/*` drive the *node's* ALSA. **Don't** call them
+  from Quest.
+
+- **Policy mode is not `ask`.** Modes: `suggest` / `auto-edit` / `yolo`. `ask` is
+  a per-tool rule. **Don't** write `ask` into `mode`.
+
+- **`user_cancel` has no `turn_complete`.** Clear filaments / busy / orbs locally.
+  **Don't** wait for a complete after cancel.
+
+- **`evolution_proposed` is not the orb.** The orb is `approval_pending` for
+  `propose_evolution`. The proposed event is audit/global. **Don't** spawn two
+  violet orbs.
+
+- **Remote worker `session: 0` is a sentinel.** The real session lives on the
+  peer. **Don't** key residency or cancel routing off it.
+
+- **Vendored protocol is pristine.** `vendor/apexos-protocol` is a pin
+  (`UPSTREAM.md`). **Don't** edit it to fix Limen. Bump the pin.
+
+- **Never `#[tokio::main]` on the XR/desktop app.** Bevy (and Slint) own main.
+  Build a runtime, spawn WS on it, don't steal the frame thread.

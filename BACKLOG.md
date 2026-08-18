@@ -1,0 +1,24 @@
+# Limen-RS backlog — slice ledger
+
+A row gets its ✅ when the slice is **merged, deployed, and verified live** — not when tests
+pass (house doctrine #5). Notes carry the date and the evidence.
+
+## v1 (threshold face on Quest 3)
+
+- [x] **S0 — bootstrap**: repo, CLAUDE.md, contract, vendored `apexos-protocol`, CI
+- [x] **S1 — core**: `InboundFrame`, `HumanAct`, Event→intent, orb class, wake/latch
+- [ ] **S2 — desktop debug**: window + fake hands + a gold orb you can poke
+- [ ] **S3 — WS**: 3e login + `session_init` + weather against a live agentd
+- [ ] **S4 — ribbon**: `agent_text` as a world-space strip
+- [ ] **S5 — approval**: orb round-trip with nonce, gold + violet
+- [ ] **S6 — plate + tone**: workspace image fetch + spatial audio
+- [ ] **S7 — wake**: 5-cap, afterimages, latch
+- [ ] **S8 — Palm**: ashamed chrome last
+- [ ] **S9 — field**: Quest 3 passthrough, 72 Hz, hands, one LAN node
+
+## Post-v1 parking
+
+- Spatial anchors + scene-mesh sit-on-furniture (v1.1)
+- Quote-tear, condensation-trail edit, chop-to-cancel (v1.1)
+- Colony weathers, Apex face ember, MCP/Hermes adapters
+- Binary WS (only if JSON is the measured bottleneck)

@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "vendor/apexos-protocol"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/buckster123/Limen-RS"
+
+[workspace.dependencies]
+anyhow = "1"
+apexos-protocol = { path = "vendor/apexos-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

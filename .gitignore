@@ -1,0 +1,13 @@
+/target
+*.swp
+.env
+.fastembed_cache/
+
+# Android / Quest packaging (later slices)
+local.properties
+.gradle/
+.cxx/
+*.apk
+*.aab
+*.iml
+.idea/
