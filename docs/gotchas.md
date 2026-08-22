@@ -49,10 +49,12 @@
 - **Bevy types stay in `limen-app`.** `crates/limen` is engine-agnostic (D5).
   Don't import `bevy` from the core lib.
 
-- **Desktop poke is stderr JSON until S5.** S3 opens WS for ingest
-  (`session_init` + weather). S4 sends `user_prompt` on Enter so the ribbon
-  can write. A gold-orb click still prints `HumanAct::Approve` on stderr
-  and does **not** send `user_approval` yet. Don't treat a poke as a live grant.
+- **Desktop poke is stderr JSON; live pending is also WS.** S4 sends
+  `user_prompt` on Enter. A gold-orb click always prints `HumanAct::Approve`
+  on stderr. It sends `user_approval` on the socket **only** when the orb's
+  action/nonce came from `approval_pending` (`live`). The fake desktop pair
+  (`action=1`, `nonce=2026082202`) must never go on the wire — agentd would
+  ignore it, and it is not a capability.
 
 - **Ribbon text is not a HUD.** Glyphs render to an offscreen `Camera3d`
   (`UiTargetCamera` + `RenderTarget::Image`, render layer 1) and live on a

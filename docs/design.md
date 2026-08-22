@@ -146,6 +146,7 @@ Reconnect: exponential backoff (ui-slint pattern, 2s→30s). Wait for a new
 | `LIMEN_USER` / `LIMEN_PIN` | unset | 3e login when `LIMEN_TOKEN` is absent |
 | `LIMEN_WS` | derived | `ws://host:8787/ws` override |
 | `LIMEN_PROMPT` | unset | desktop: send this `user_prompt` after `session_init`; Enter uses it too |
+| `LIMEN_ORB_CLASS` | gold | desktop look-dev: `gold` / `copper` / `violet` shell tint |
 | `RUST_LOG` | `limen=info` | tracing |
 
 Tokens live in the headset keystore / desktop env, never in the repo.
@@ -169,7 +170,7 @@ Tokio runtime on a **side thread**. Bevy owns main. `parse_frame` is the only
 WS text entry. Unset `LIMEN_AGENTD` is an honest "no node" (weather stills,
 title `Limen · no node`) — never a fake connected sky. A live greeting
 settles weather and titles `Limen · session N`. `agent_thinking` shimmers;
-`error` is one violet pulse. Poke still prints JSON on stderr until S5.
+`error` is one violet pulse. Poke JSON is on stderr; live grant is S5.
 
 ## Ribbon (S4)
 
@@ -182,7 +183,15 @@ strip; display caps at 720 chars (oldest falls off) until the helix fold.
 Desktop: **Enter** sends `user_prompt` (canned, or `LIMEN_PROMPT`) once a
 session exists. **R** replays a local sentence without claiming a node.
 `LIMEN_SHOT` with no node seeds the same sentence so the PNG shows a strip.
-Orb round-trip is S5.
+
+## Approval (S5)
+
+`approval_pending` binds `action` + `nonce` + `OrbClass` onto the consent orb.
+A poke (click / Space) or deny (right-click / D) prints `user_approval` on
+stderr **and**, when the pending is live, sends that JSON on the WS. The
+desktop fake nonce (`2026082202`) never goes on the wire. Gold / copper /
+violet are a shell tint on gold_v1 until the class glbs land. **V** cycles
+class as look-dev and does not fake a pending.
 
 ## Invariants
 

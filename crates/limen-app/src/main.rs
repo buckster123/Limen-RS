@@ -16,8 +16,8 @@ use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::window::PresentMode;
 use bevy::world_serialization::WorldInstanceReady;
 
-use limen::{HumanAct, PhenomenonIntent};
-use poke::{emit_grant, FAKE_ACTION, FAKE_NONCE};
+use limen::{HumanAct, OrbClass, PhenomenonIntent};
+use poke::{emit_decision, FAKE_ACTION, FAKE_NONCE};
 
 use net::{NetEvent, NetInbox, NetOutbox};
 use ribbon::RibbonBuf;
@@ -42,6 +42,7 @@ const GLB_RADIUS: f32 = 0.045;
 const HEAD_SCALE: f32 = 0.12 / GLB_RADIUS;
 const ORB_SCALE: f32 = 0.11 / GLB_RADIUS;
 const PULSE_SECS: f32 = 0.35;
+const DENY_SECS: f32 = 0.6;
 
 fn workspace_assets() -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -93,7 +94,9 @@ fn main() {
                 ribbon::demo_from_r,
                 prompt_from_enter,
                 send_limen_prompt,
-                poke_from_space,
+                poke_from_keys,
+                cycle_orb_class,
+                tint_orb_class,
                 decay_pulse,
                 sync_orb_clips,
                 quit_on_escape,
@@ -113,13 +116,23 @@ fn main() {
 struct GoldOrb {
     action: u64,
     nonce: u64,
+    class: OrbClass,
+    /// True only for a pending that arrived as `approval_pending`. Fake desktop
+    /// pokes never go on the wire (FAKE_NONCE is not a live capability).
+    live: bool,
 }
 
 #[derive(Component)]
 struct OrbPulse(f32);
 
 #[derive(Component)]
+struct OrbDeny(f32);
+
+#[derive(Component)]
 struct OrbHover(bool);
+
+#[derive(Component)]
+struct OrbTinted(OrbClass);
 
 #[derive(Component, Clone)]
 struct OrbClips {
@@ -127,6 +140,7 @@ struct OrbClips {
     idle: AnimationNodeIndex,
     hover: AnimationNodeIndex,
     grant: AnimationNodeIndex,
+    deny: AnimationNodeIndex,
 }
 
 #[derive(Component)]
@@ -291,20 +305,25 @@ fn spawn_rig(
         asset_server.load(GltfAssetLabel::Animation(0).from_asset(ORB_GLB)), // idle
         asset_server.load(GltfAssetLabel::Animation(1).from_asset(ORB_GLB)), // hover
         asset_server.load(GltfAssetLabel::Animation(2).from_asset(ORB_GLB)), // grant
+        asset_server.load(GltfAssetLabel::Animation(3).from_asset(ORB_GLB)), // deny
     ]);
     commands
         .spawn((
             GoldOrb {
                 action: FAKE_ACTION,
                 nonce: FAKE_NONCE,
+                class: class_from_env(),
+                live: false,
             },
             OrbPulse(0.0),
+            OrbDeny(0.0),
             OrbHover(false),
             OrbClips {
                 graph: graphs.add(graph),
                 idle: nodes[0],
                 hover: nodes[1],
                 grant: nodes[2],
+                deny: nodes[3],
             },
             WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(ORB_GLB))),
             Transform::from_translation(ORB_POS).with_scale(Vec3::splat(ORB_SCALE)),
@@ -315,17 +334,23 @@ fn spawn_rig(
         .observe(on_orb_click);
 
     bevy::log::info!(
-        "desktop debug: gold_v2 head, gold_v1 glass orb, thought ribbon. Hover / click / Space grants. Enter prompts the node. R replays a local ribbon. Esc quits. F12 shots."
+        "desktop debug: gold_v2 head, gold_v1 glass orb, thought ribbon. Hover / click / Space grants, right-click / D denies. V cycles class (look-dev). Enter prompts. R replays a local ribbon. Esc quits. F12 shots."
     );
 }
 
-fn drain_net(inbox: Res<NetInbox>, mut weather: ResMut<Weather>, mut ribbon: ResMut<RibbonBuf>) {
+fn drain_net(
+    inbox: Res<NetInbox>,
+    mut weather: ResMut<Weather>,
+    mut ribbon: ResMut<RibbonBuf>,
+    mut orbs: Query<&mut GoldOrb>,
+) {
     for ev in inbox.drain(32) {
         match ev {
             NetEvent::Gone { reason } => {
                 bevy::log::warn!("node gone: {reason}");
                 weather.kind = WeatherKind::Gone;
                 weather.session_id = None;
+                reset_orbs(&mut orbs);
             }
             NetEvent::SessionInit {
                 session_id,
@@ -334,6 +359,7 @@ fn drain_net(inbox: Res<NetInbox>, mut weather: ResMut<Weather>, mut ribbon: Res
                 weather.kind = WeatherKind::Settled;
                 weather.session_id = Some(session_id);
                 ribbon.clear();
+                reset_orbs(&mut orbs);
                 bevy::log::info!("weather settled session={session_id} history={history_len}");
             }
             NetEvent::Intent(intent) => match intent {
@@ -360,6 +386,23 @@ fn drain_net(inbox: Res<NetInbox>, mut weather: ResMut<Weather>, mut ribbon: Res
                     weather.kind = WeatherKind::Error;
                     weather.error_t = 0.6;
                 }
+                PhenomenonIntent::OrbSpawn {
+                    action,
+                    nonce,
+                    class,
+                    tool,
+                    ..
+                } => {
+                    for mut orb in &mut orbs {
+                        orb.action = action;
+                        orb.nonce = nonce;
+                        orb.class = class;
+                        orb.live = true;
+                    }
+                    bevy::log::info!(
+                        "orb spawn action={action} nonce={nonce} class={class:?} tool={tool}"
+                    );
+                }
                 other => {
                     bevy::log::debug!("intent (later slice): {other:?}");
                 }
@@ -368,6 +411,16 @@ fn drain_net(inbox: Res<NetInbox>, mut weather: ResMut<Weather>, mut ribbon: Res
                 bevy::log::warn!("undecodable type={type_tag} err={error}");
             }
         }
+    }
+}
+
+fn reset_orbs(orbs: &mut Query<&mut GoldOrb>) {
+    let class = class_from_env();
+    for mut orb in orbs.iter_mut() {
+        orb.action = FAKE_ACTION;
+        orb.nonce = FAKE_NONCE;
+        orb.class = class;
+        orb.live = false;
     }
 }
 
@@ -475,10 +528,51 @@ fn apply_weather(
     }
 }
 
-fn grant_orb(orb: &GoldOrb, pulse: &mut OrbPulse) {
-    emit_grant(orb.action, orb.nonce);
-    pulse.0 = PULSE_SECS;
-    bevy::log::info!("granted action={} nonce={}", orb.action, orb.nonce);
+fn decide_orb(
+    orb: &mut GoldOrb,
+    pulse: &mut OrbPulse,
+    deny: &mut OrbDeny,
+    granted: bool,
+    outbox: &NetOutbox,
+    session: Option<u64>,
+) {
+    emit_decision(orb.action, orb.nonce, granted);
+    if granted {
+        pulse.0 = PULSE_SECS;
+        deny.0 = 0.0;
+    } else {
+        deny.0 = DENY_SECS;
+        pulse.0 = 0.0;
+    }
+    let verb = if granted { "grant" } else { "deny" };
+    if orb.live {
+        if session.is_some() {
+            let act = HumanAct::Approve {
+                action: orb.action,
+                nonce: orb.nonce,
+                granted,
+            };
+            match outbox.send_act(&act) {
+                Ok(()) => {
+                    bevy::log::info!(
+                        "user_approval {verb} action={} nonce={}",
+                        orb.action,
+                        orb.nonce
+                    );
+                    orb.live = false;
+                }
+                Err(e) => bevy::log::warn!("user_approval not sent: {e}"),
+            }
+        } else {
+            bevy::log::warn!("live orb but no session — not sending {verb}");
+        }
+    } else {
+        bevy::log::info!(
+            "desktop fake {verb} action={} nonce={}",
+            orb.action,
+            orb.nonce
+        );
+    }
 }
 
 fn orb_root(
@@ -504,6 +598,7 @@ fn on_orb_scene_ready(
     mut commands: Commands,
     children: Query<&Children>,
     clips: Query<&OrbClips>,
+    orbs: Query<&GoldOrb>,
     mut players: Query<&mut AnimationPlayer>,
     meshes: Query<(), With<Mesh3d>>,
     names: Query<&Name>,
@@ -514,6 +609,10 @@ fn on_orb_scene_ready(
     let Ok(clips) = clips.get(ready.entity) else {
         return;
     };
+    let class = orbs
+        .get(ready.entity)
+        .map(|o| o.class)
+        .unwrap_or(OrbClass::Gold);
     for child in children.iter_descendants(ready.entity) {
         if let Ok(mut player) = players.get_mut(child) {
             player.play(clips.idle).repeat();
@@ -540,10 +639,10 @@ fn on_orb_scene_ready(
                 if shell {
                     mat.specular_transmission = 0.0;
                     mat.alpha_mode = AlphaMode::Blend;
-                    mat.base_color = Color::srgba(0.93, 0.88, 0.78, 0.14);
                     mat.perceptual_roughness = 0.08;
+                    apply_class_shell(&mut mat, class);
                 } else if fire {
-                    mat.emissive = LinearRgba::new(1.0, 0.72, 0.28, 1.0) * 12.0;
+                    apply_class_fire(&mut mat, class);
                 }
             }
         }
@@ -614,55 +713,190 @@ fn on_orb_out(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_orb_click(
     click: On<Pointer<Click>>,
-    orbs: Query<&GoldOrb>,
+    mut orbs: Query<&mut GoldOrb>,
     markers: Query<(), With<GoldOrb>>,
     parents: Query<&ChildOf>,
     mut pulses: Query<&mut OrbPulse>,
+    mut denies: Query<&mut OrbDeny>,
+    outbox: Res<NetOutbox>,
+    weather: Res<Weather>,
 ) {
-    if click.button != PointerButton::Primary {
-        return;
-    }
+    let granted = match click.button {
+        PointerButton::Primary => true,
+        PointerButton::Secondary => false,
+        _ => return,
+    };
     let Some(root) = orb_root(click.entity, &markers, &parents) else {
         return;
     };
-    let Ok(orb) = orbs.get(root) else {
+    let Ok(mut orb) = orbs.get_mut(root) else {
         return;
     };
     let Ok(mut pulse) = pulses.get_mut(root) else {
         return;
     };
-    grant_orb(orb, &mut pulse);
+    let Ok(mut deny) = denies.get_mut(root) else {
+        return;
+    };
+    decide_orb(
+        &mut orb,
+        &mut pulse,
+        &mut deny,
+        granted,
+        &outbox,
+        weather.session_id,
+    );
 }
 
-fn poke_from_space(keys: Res<ButtonInput<KeyCode>>, mut q: Query<(&GoldOrb, &mut OrbPulse)>) {
-    if !keys.just_pressed(KeyCode::Space) {
+fn poke_from_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut q: Query<(&mut GoldOrb, &mut OrbPulse, &mut OrbDeny)>,
+    outbox: Res<NetOutbox>,
+    weather: Res<Weather>,
+) {
+    let granted = if keys.just_pressed(KeyCode::Space) {
+        true
+    } else if keys.just_pressed(KeyCode::KeyD) {
+        false
+    } else {
+        return;
+    };
+    for (mut orb, mut pulse, mut deny) in &mut q {
+        decide_orb(
+            &mut orb,
+            &mut pulse,
+            &mut deny,
+            granted,
+            &outbox,
+            weather.session_id,
+        );
+    }
+}
+
+fn class_from_env() -> OrbClass {
+    match std::env::var("LIMEN_ORB_CLASS").ok().as_deref() {
+        Some("violet") => OrbClass::Violet,
+        Some("copper") => OrbClass::Copper,
+        _ => OrbClass::Gold,
+    }
+}
+
+fn cycle_orb_class(keys: Res<ButtonInput<KeyCode>>, mut q: Query<&mut GoldOrb>) {
+    if !keys.just_pressed(KeyCode::KeyV) {
         return;
     }
-    for (orb, mut pulse) in &mut q {
-        grant_orb(orb, &mut pulse);
+    for mut orb in &mut q {
+        orb.class = match orb.class {
+            OrbClass::Gold => OrbClass::Copper,
+            OrbClass::Copper => OrbClass::Violet,
+            OrbClass::Violet => OrbClass::Gold,
+        };
+        bevy::log::info!("orb class look-dev {:?}", orb.class);
     }
 }
 
-fn decay_pulse(time: Res<Time>, mut q: Query<&mut OrbPulse>) {
+fn apply_class_shell(mat: &mut StandardMaterial, class: OrbClass) {
+    match class {
+        OrbClass::Gold => {
+            mat.base_color = Color::srgba(0.93, 0.88, 0.78, 0.14);
+            mat.emissive = LinearRgba::BLACK;
+        }
+        OrbClass::Copper => {
+            mat.base_color = Color::srgba(0.95, 0.42, 0.12, 0.28);
+            mat.emissive = LinearRgba::new(1.0, 0.32, 0.06, 1.0) * 2.8;
+        }
+        OrbClass::Violet => {
+            mat.base_color = Color::srgba(0.42, 0.20, 0.95, 0.34);
+            mat.emissive = LinearRgba::new(0.42, 0.16, 1.0, 1.0) * 4.0;
+        }
+    }
+}
+
+fn apply_class_fire(mat: &mut StandardMaterial, class: OrbClass) {
+    match class {
+        OrbClass::Gold => {
+            mat.base_color = Color::srgb(1.0, 0.72, 0.28);
+            mat.emissive = LinearRgba::new(1.0, 0.72, 0.28, 1.0) * 12.0;
+        }
+        OrbClass::Copper => {
+            mat.base_color = Color::srgb(1.0, 0.38, 0.10);
+            mat.emissive = LinearRgba::new(1.0, 0.38, 0.08, 1.0) * 14.0;
+        }
+        OrbClass::Violet => {
+            mat.base_color = Color::srgb(0.55, 0.22, 1.0);
+            mat.emissive = LinearRgba::new(0.65, 0.25, 1.4, 1.0) * 22.0;
+        }
+    }
+}
+
+fn tint_orb_class(
+    mut commands: Commands,
+    orbs: Query<(Entity, &GoldOrb, Option<&OrbTinted>)>,
+    children: Query<&Children>,
+    names: Query<&Name>,
+    parents: Query<&ChildOf>,
+    mat_handles: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+) {
+    for (root, orb, tinted) in &orbs {
+        if tinted.is_some_and(|t| t.0 == orb.class) {
+            continue;
+        }
+        let mut painted = false;
+        for child in children.iter_descendants(root) {
+            let name = gltf_name(child, &names, &parents);
+            let shell = name.contains("limen_orb_gold_v1_shell") || name == "limen_orb_gold_v1";
+            let fire = name.contains("wisp") || name.contains("core");
+            let Ok(handle) = mat_handles.get(child) else {
+                continue;
+            };
+            let Some(mut mat) = mats.get_mut(&handle.0) else {
+                continue;
+            };
+            if shell {
+                apply_class_shell(&mut mat, orb.class);
+                painted = true;
+            } else if fire {
+                apply_class_fire(&mut mat, orb.class);
+                painted = true;
+            }
+        }
+        if painted {
+            bevy::log::info!("orb tinted {:?}", orb.class);
+            commands.entity(root).insert(OrbTinted(orb.class));
+        }
+    }
+}
+
+fn decay_pulse(time: Res<Time>, mut pulses: Query<&mut OrbPulse>, mut denies: Query<&mut OrbDeny>) {
     let dt = time.delta_secs();
-    for mut pulse in &mut q {
+    for mut pulse in &mut pulses {
         pulse.0 = (pulse.0 - dt).max(0.0);
+    }
+    for mut deny in &mut denies {
+        deny.0 = (deny.0 - dt).max(0.0);
     }
 }
 
 fn sync_orb_clips(
-    orbs: Query<(Entity, &OrbHover, &OrbPulse, &OrbClips)>,
+    orbs: Query<(Entity, &OrbHover, &OrbPulse, &OrbDeny, &OrbClips)>,
     children: Query<&Children>,
     mut players: Query<&mut AnimationPlayer>,
 ) {
-    for (root, hover, pulse, clips) in &orbs {
+    for (root, hover, pulse, deny, clips) in &orbs {
         for child in children.iter_descendants(root) {
             let Ok(mut player) = players.get_mut(child) else {
                 continue;
             };
-            if pulse.0 > 0.0 {
+            if deny.0 > 0.0 {
+                if !player.is_playing_animation(clips.deny) {
+                    player.stop_all();
+                    player.start(clips.deny);
+                }
+            } else if pulse.0 > 0.0 {
                 if !player.is_playing_animation(clips.grant) {
                     player.stop_all();
                     player.start(clips.grant);
