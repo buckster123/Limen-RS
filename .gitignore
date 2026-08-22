@@ -2,6 +2,7 @@
 *.swp
 .env
 .fastembed_cache/
+screenshots/
 
 # Android / Quest packaging (later slices)
 local.properties

@@ -128,6 +128,7 @@ session_save(session_summary="what was built, what broke, what was learned",
 cargo test --workspace
 cargo fmt --all && cargo clippy --workspace -- -D warnings
 cargo build --release --workspace
+cargo run -p limen-app          # S2 desktop debug — gold orb poke
 # protocol pin gates (after a vendor bump)
 cargo test -p apexos-protocol
 cargo test -p apexos-protocol --no-default-features --features alloc
@@ -163,6 +164,7 @@ Load only the relevant doc when entering a subsystem — do not load all of them
 | `docs/design.md` | **The contract** — wire, mapping, invariants |
 | `docs/LIMEN.md` | Product thesis, rings, gestures, builder order |
 | `docs/gotchas.md` | **Any subsystem change — grep it first** |
+| `docs/assets.md` | Blender / glTF generation brief — look bible, variants, budgets |
 | `BACKLOG.md` | Slice ledger |
 | `draft/EVAL.md` | Why the draft's wire chapter was rewritten |
 | `vendor/apexos-protocol/UPSTREAM.md` | Protocol pin |

@@ -45,3 +45,15 @@
 
 - **Never `#[tokio::main]` on the XR/desktop app.** Bevy (and Slint) own main.
   Build a runtime, spawn WS on it, don't steal the frame thread.
+
+- **Bevy types stay in `limen-app`.** `crates/limen` is engine-agnostic (D5).
+  Don't import `bevy` from the core lib.
+
+- **Desktop poke is stderr JSON.** S2 has no WS. A gold-orb click (or Space)
+  prints `HumanAct::Approve` (with `nonce`) on stderr. Don't treat that as a
+  live grant. Hover must brighten the orb — a dead sphere means picking is
+  broken, not that S2 "doesn't react yet."
+
+- **Only the orb is pickable.** Floor, fake head, and hand proxies are
+  `Pickable::IGNORE`. Don't let them steal the poke. The camera needs
+  `MeshPickingCamera` while `MeshPickingSettings.require_markers` is true.

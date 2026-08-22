@@ -1,0 +1,18 @@
+[package]
+name = "limen-app"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Limen-RS desktop debug face — fake head, hands, gold orb."
+
+[dependencies]
+bevy.workspace = true
+limen = { path = "../limen" }
+
+[dev-dependencies]
+apexos-protocol = { workspace = true }
+serde_json = { workspace = true }
+
+[features]
+dev = ["bevy/dynamic_linking"]
