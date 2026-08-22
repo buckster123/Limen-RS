@@ -148,6 +148,17 @@ Reconnect: exponential backoff (ui-slint pattern, 2s→30s). Wait for a new
 
 Tokens live in the headset keystore / desktop env, never in the repo.
 
+## Desktop debug (S2)
+
+`cargo run -p limen-app` opens a Bevy 0.19 window: fake head, two hand
+proxies, one gold consent orb. Clicking the orb prints
+`HumanAct::Approve { action, nonce, granted: true }` JSON on stderr — the
+same payload S3 will send as `ClientEvent::UserApproval`. No WS, no Palm,
+no OpenXR. `crates/limen` stays Bevy-free.
+
+`LIMEN_SHOT=<path>` writes a PNG after ~90 frames and exits. F12 shots to
+`screenshots/`.
+
 ## Invariants
 
 1. `session_init` is not `Event`. Parse it first.

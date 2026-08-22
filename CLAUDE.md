@@ -128,6 +128,7 @@ session_save(session_summary="what was built, what broke, what was learned",
 cargo test --workspace
 cargo fmt --all && cargo clippy --workspace -- -D warnings
 cargo build --release --workspace
+cargo run -p limen-app          # S2 desktop debug — gold orb poke
 # protocol pin gates (after a vendor bump)
 cargo test -p apexos-protocol
 cargo test -p apexos-protocol --no-default-features --features alloc

@@ -31,7 +31,8 @@ ribbon, image plate, audio tone, consent orb, work filament — in peripersonal
 space. Closing is the wrong verb. The right verb is forgetting.
 
 v1 target: Meta Quest 3 passthrough, Rust + Bevy + OpenXR, one LAN node.
-Today: the contract and a tested core lib. Desktop debug is the next slice.
+Today: the contract, a tested core lib, and a desktop debug window with a
+gold orb you can poke.
 
 ## Install
 
@@ -45,10 +46,11 @@ cargo test --workspace
 
 ```sh
 cargo test -p limen
+cargo run -p limen-app
 ```
 
-The headset binary does not exist yet. Next: a desktop window with a gold orb
-you can poke (`BACKLOG.md` S2).
+Click the gold orb. `HumanAct::Approve` JSON (with `nonce`) prints on stderr.
+No headset required. The Quest binary is S9.
 
 ## How it works
 

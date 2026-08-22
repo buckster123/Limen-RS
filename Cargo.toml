@@ -10,8 +10,22 @@ repository = "https://github.com/buckster123/Limen-RS"
 [workspace.dependencies]
 anyhow = "1"
 apexos-protocol = { path = "vendor/apexos-protocol" }
+bevy = { version = "0.19", default-features = false, features = [
+    "3d",
+    "ui",
+    "png",
+    "tonemapping_luts",
+    "default_font",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Bevy-recommended: our crates compile fast, deps stay optimized.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
