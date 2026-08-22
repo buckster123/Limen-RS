@@ -51,6 +51,16 @@ cargo run -p limen-app
 
 Hover the gold orb (caustic-glass v1), then click — or press Space.
 `HumanAct::Approve` JSON (with `nonce`) prints on stderr.
+
+Against a live agentd:
+
+```sh
+LIMEN_AGENTD=http://127.0.0.1:8787 cargo run -p limen-app
+# or LIMEN_TOKEN=… / LIMEN_USER + LIMEN_PIN
+```
+
+Title `Limen · session N` after `session_init`. Unset `LIMEN_AGENTD` is an
+honest still sky (`Limen · no node`).
 No headset required. The Quest binary is S9.
 
 ## How it works

@@ -143,6 +143,7 @@ Reconnect: exponential backoff (ui-slint pattern, 2s→30s). Wait for a new
 |-----|---------|---------|
 | `LIMEN_AGENTD` | unset | `http://host:8787` — desktop debug / override |
 | `LIMEN_TOKEN` | unset | session token if 3e login is skipped (dev only, never committed) |
+| `LIMEN_USER` / `LIMEN_PIN` | unset | 3e login when `LIMEN_TOKEN` is absent |
 | `LIMEN_WS` | derived | `ws://host:8787/ws` override |
 | `RUST_LOG` | `limen=info` | tracing |
 
@@ -154,12 +155,21 @@ Tokens live in the headset keystore / desktop env, never in the repo.
 proxies, and Fable's **gold_v1 caustic-glass** orb (`idle` loops; hover /
 grant clips). Click (or Space) prints
 `HumanAct::Approve { action, nonce, granted: true }` JSON on stderr — the
-same payload S3 will send as `ClientEvent::UserApproval`. gold_v2 (liquid
-metal) is a keeper, not this poke orb. No WS, no Palm, no OpenXR.
-`crates/limen` stays Bevy-free.
+same payload S5 will send as `ClientEvent::UserApproval`. gold_v2 is the
+desktop fake-head stand-in. No Palm, no OpenXR. `crates/limen` stays
+Bevy-free.
 
 `LIMEN_SHOT=<path>` writes a PNG after ~90 frames and exits. F12 shots to
 `screenshots/`.
+
+## WS ingest (S3)
+
+Tokio runtime on a **side thread**. Bevy owns main. `parse_frame` is the only
+WS text entry. Unset `LIMEN_AGENTD` is an honest "no node" (weather stills,
+title `Limen · no node`) — never a fake connected sky. A live greeting
+settles weather and titles `Limen · session N`. `agent_thinking` shimmers;
+`error` is one violet pulse. Ribbon / orb round-trip are later slices.
+Poke still prints JSON on stderr until S5.
 
 ## Invariants
 
