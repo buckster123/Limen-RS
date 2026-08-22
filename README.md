@@ -49,7 +49,8 @@ cargo test -p limen
 cargo run -p limen-app
 ```
 
-Click the gold orb. `HumanAct::Approve` JSON (with `nonce`) prints on stderr.
+Hover the gold orb (it brightens), then click — or press Space.
+`HumanAct::Approve` JSON (with `nonce`) prints on stderr.
 No headset required. The Quest binary is S9.
 
 ## How it works
@@ -68,6 +69,7 @@ See [`docs/design.md`](docs/design.md) for the wire contract and
 | [`docs/design.md`](docs/design.md) | The contract — wire format, mapping, invariants |
 | [`docs/LIMEN.md`](docs/LIMEN.md) | Product spec — rings, gestures, builder order |
 | [`docs/CHARTER.md`](docs/CHARTER.md) | Binding decisions |
+| [`docs/assets.md`](docs/assets.md) | Blender / glTF generation brief |
 | [`BACKLOG.md`](BACKLOG.md) | Slice ledger |
 | [`draft/EVAL.md`](draft/EVAL.md) | Draft vs ApexOS-RS |
 

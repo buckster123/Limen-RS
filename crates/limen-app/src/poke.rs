@@ -3,7 +3,6 @@
 //! S2 has no WS. A poke prints `HumanAct::Approve` JSON on stderr. S3 will send
 //! that same JSON as a `ClientEvent`.
 
-use bevy::math::Vec3;
 use limen::HumanAct;
 
 /// Fake `approval_pending` the desktop rig pretends is waiting. Non-zero.
@@ -11,7 +10,7 @@ use limen::HumanAct;
 pub const FAKE_ACTION: u64 = 1;
 pub const FAKE_NONCE: u64 = 2_026_082_202;
 
-pub const ORB_RADIUS: f32 = 0.048;
+pub const ORB_RADIUS: f32 = 0.055;
 
 /// Grant the fake pending. Always carries `nonce` (gotcha: omit it and agentd
 /// ignores the approval).
@@ -30,8 +29,15 @@ pub fn emit_grant(action: u64, nonce: u64) {
 }
 
 /// Analytic ray–sphere test. `dir` need not be unit. Hits behind the origin
-/// do not count (the sphere is behind the camera).
-pub fn ray_hits_sphere(origin: Vec3, dir: Vec3, center: Vec3, radius: f32) -> bool {
+/// do not count (the sphere is behind the camera). Desktop poke uses mesh
+/// picking; this stays as the unit-test stand-in for a later fingertip.
+#[cfg(test)]
+pub fn ray_hits_sphere(
+    origin: bevy::math::Vec3,
+    dir: bevy::math::Vec3,
+    center: bevy::math::Vec3,
+    radius: f32,
+) -> bool {
     let Some(dir) = dir.try_normalize() else {
         return false;
     };
@@ -50,6 +56,7 @@ pub fn ray_hits_sphere(origin: Vec3, dir: Vec3, center: Vec3, radius: f32) -> bo
 mod tests {
     use super::*;
     use apexos_protocol::ClientEvent;
+    use bevy::math::Vec3;
 
     #[test]
     fn grant_json_is_user_approval_with_nonce() {

@@ -8,17 +8,18 @@ mod poke;
 use bevy::log::LogPlugin;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-use bevy::window::{PresentMode, PrimaryWindow};
+use bevy::window::PresentMode;
 
-use poke::{emit_grant, ray_hits_sphere, FAKE_ACTION, FAKE_NONCE, ORB_RADIUS};
+use poke::{emit_grant, FAKE_ACTION, FAKE_NONCE, ORB_RADIUS};
 
 const HEAD_POS: Vec3 = Vec3::new(0.0, 1.32, 0.0);
 const ORB_POS: Vec3 = Vec3::new(0.0, 1.22, -0.42);
-const LEFT_HAND_POS: Vec3 = Vec3::new(-0.20, 1.08, -0.18);
-const RIGHT_HAND_IDLE: Vec3 = Vec3::new(0.20, 1.08, -0.18);
+const LEFT_HAND_POS: Vec3 = Vec3::new(-0.22, 1.08, -0.18);
+const RIGHT_HAND_POS: Vec3 = Vec3::new(0.22, 1.08, -0.18);
 const HEAD_RADIUS: f32 = 0.11;
 const HAND_RADIUS: f32 = 0.035;
-const PULSE_SECS: f32 = 0.28;
+const PULSE_SECS: f32 = 0.35;
+const EMISSIVE_IDLE: LinearRgba = LinearRgba::new(0.38, 0.24, 0.05, 1.0);
 
 fn main() {
     let mut app = App::new();
@@ -38,14 +39,18 @@ fn main() {
                 ..default()
             }),
     )
+    .add_plugins(MeshPickingPlugin)
+    .insert_resource(MeshPickingSettings {
+        require_markers: true,
+        ..default()
+    })
     .insert_resource(ClearColor(Color::srgb(0.045, 0.038, 0.032)))
     .add_systems(Startup, spawn_rig)
     .add_systems(
         Update,
         (
-            poke_orb,
-            follow_right_hand,
-            decay_pulse,
+            poke_from_space,
+            breathe_orb,
             quit_on_escape,
             f12_shot,
             auto_shot,
@@ -69,7 +74,7 @@ struct GoldOrb {
 struct OrbPulse(f32);
 
 #[derive(Component)]
-struct RightHand;
+struct OrbHover(bool);
 
 #[derive(Resource)]
 struct AutoShot {
@@ -98,9 +103,10 @@ fn spawn_rig(
 
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.62, 1.48, 0.72).looking_at(ORB_POS, Vec3::Y),
+        MeshPickingCamera,
+        Transform::from_xyz(0.48, 1.40, 0.52).looking_at(ORB_POS, Vec3::Y),
         Projection::Perspective(PerspectiveProjection {
-            fov: 48.0_f32.to_radians(),
+            fov: 42.0_f32.to_radians(),
             near: 0.05,
             far: 40.0,
             ..default()
@@ -117,6 +123,7 @@ fn spawn_rig(
             ..default()
         })),
         Transform::from_xyz(0.0, -0.01, -0.4),
+        Pickable::IGNORE,
     ));
 
     commands.spawn((
@@ -128,6 +135,7 @@ fn spawn_rig(
             ..default()
         })),
         Transform::from_translation(HEAD_POS),
+        Pickable::IGNORE,
     ));
 
     commands.spawn((
@@ -139,10 +147,10 @@ fn spawn_rig(
             ..default()
         })),
         Transform::from_translation(LEFT_HAND_POS),
+        Pickable::IGNORE,
     ));
 
     commands.spawn((
-        RightHand,
         Mesh3d(meshes.add(Sphere::new(HAND_RADIUS))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgb(0.48, 0.44, 0.38),
@@ -150,105 +158,104 @@ fn spawn_rig(
             metallic: 0.14,
             ..default()
         })),
-        Transform::from_translation(RIGHT_HAND_IDLE),
+        Transform::from_translation(RIGHT_HAND_POS),
+        Pickable::IGNORE,
     ));
 
-    commands.spawn((
-        GoldOrb {
-            action: FAKE_ACTION,
-            nonce: FAKE_NONCE,
-        },
-        OrbPulse(0.0),
-        Mesh3d(meshes.add(Sphere::new(ORB_RADIUS))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.83, 0.65, 0.22),
-            perceptual_roughness: 0.28,
-            metallic: 0.92,
-            emissive: LinearRgba::new(0.38, 0.24, 0.05, 1.0) * 2.2,
-            ..default()
-        })),
-        Transform::from_translation(ORB_POS),
-    ));
+    commands
+        .spawn((
+            GoldOrb {
+                action: FAKE_ACTION,
+                nonce: FAKE_NONCE,
+            },
+            OrbPulse(0.0),
+            OrbHover(false),
+            Pickable::default(),
+            Mesh3d(meshes.add(Sphere::new(ORB_RADIUS))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: Color::srgb(0.83, 0.65, 0.22),
+                perceptual_roughness: 0.28,
+                metallic: 0.92,
+                emissive: EMISSIVE_IDLE * 2.2,
+                ..default()
+            })),
+            Transform::from_translation(ORB_POS),
+        ))
+        .observe(on_orb_over)
+        .observe(on_orb_out)
+        .observe(on_orb_click);
 
     bevy::log::info!(
-        "desktop debug: click the gold orb (grant JSON on stderr). Esc quits. F12 shots."
+        "desktop debug: hover the gold orb (it brightens), click or Space to grant. Esc quits. F12 shots."
     );
 }
 
-fn poke_orb(
-    mouse: Res<ButtonInput<MouseButton>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform)>,
-    mut orbs: Query<(&GoldOrb, &GlobalTransform, &mut OrbPulse)>,
-) {
-    if !mouse.just_pressed(MouseButton::Left) {
-        return;
-    }
-    let Ok(window) = windows.single() else {
-        return;
-    };
-    let Some(cursor) = window.cursor_position() else {
-        return;
-    };
-    let Ok((camera, cam_tf)) = cameras.single() else {
-        return;
-    };
-    let Ok(ray) = camera.viewport_to_world(cam_tf, cursor) else {
-        return;
-    };
+fn grant_orb(orb: &GoldOrb, pulse: &mut OrbPulse) {
+    emit_grant(orb.action, orb.nonce);
+    pulse.0 = PULSE_SECS;
+    bevy::log::info!("granted action={} nonce={}", orb.action, orb.nonce);
+}
 
-    for (orb, tf, mut pulse) in &mut orbs {
-        if ray_hits_sphere(ray.origin, *ray.direction, tf.translation(), ORB_RADIUS) {
-            emit_grant(orb.action, orb.nonce);
-            pulse.0 = PULSE_SECS;
-        }
+fn on_orb_over(over: On<Pointer<Over>>, mut hovers: Query<&mut OrbHover>) {
+    if let Ok(mut hover) = hovers.get_mut(over.entity) {
+        hover.0 = true;
     }
 }
 
-fn follow_right_hand(
-    windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform)>,
-    mut hands: Query<&mut Transform, With<RightHand>>,
-) {
-    let Ok(mut hand) = hands.single_mut() else {
-        return;
-    };
-    let Ok(window) = windows.single() else {
-        return;
-    };
-    let Some(cursor) = window.cursor_position() else {
-        hand.translation = RIGHT_HAND_IDLE;
-        return;
-    };
-    let Ok((camera, cam_tf)) = cameras.single() else {
-        return;
-    };
-    let Ok(ray) = camera.viewport_to_world(cam_tf, cursor) else {
-        return;
-    };
-    let Some(hit) = ray.plane_intersection_point(ORB_POS, InfinitePlane3d::new(Dir3::Z)) else {
-        return;
-    };
-    hand.translation = Vec3::new(
-        hit.x.clamp(-0.08, 0.42),
-        hit.y.clamp(0.96, 1.46),
-        hit.z.clamp(ORB_POS.z - 0.08, ORB_POS.z + 0.12),
-    );
+fn on_orb_out(out: On<Pointer<Out>>, mut hovers: Query<&mut OrbHover>) {
+    if let Ok(mut hover) = hovers.get_mut(out.entity) {
+        hover.0 = false;
+    }
 }
 
-fn decay_pulse(
+fn on_orb_click(
+    click: On<Pointer<Click>>,
+    orbs: Query<&GoldOrb>,
+    mut pulses: Query<&mut OrbPulse>,
+) {
+    if click.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(orb) = orbs.get(click.entity) else {
+        return;
+    };
+    let Ok(mut pulse) = pulses.get_mut(click.entity) else {
+        return;
+    };
+    grant_orb(orb, &mut pulse);
+}
+
+fn poke_from_space(keys: Res<ButtonInput<KeyCode>>, mut q: Query<(&GoldOrb, &mut OrbPulse)>) {
+    if !keys.just_pressed(KeyCode::Space) {
+        return;
+    }
+    for (orb, mut pulse) in &mut q {
+        grant_orb(orb, &mut pulse);
+    }
+}
+
+fn breathe_orb(
     time: Res<Time>,
-    mut q: Query<(&mut OrbPulse, &MeshMaterial3d<StandardMaterial>)>,
+    mut q: Query<(
+        &mut OrbPulse,
+        &OrbHover,
+        &MeshMaterial3d<StandardMaterial>,
+        &mut Transform,
+    )>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
     let dt = time.delta_secs();
-    for (mut pulse, handle) in &mut q {
+    let breath = 0.55 + 0.45 * (time.elapsed_secs() * 1.7).sin();
+    for (mut pulse, hover, handle, mut tf) in &mut q {
         pulse.0 = (pulse.0 - dt).max(0.0);
-        let Some(mut mat) = mats.get_mut(&handle.0) else {
-            continue;
-        };
-        let k = (pulse.0 / PULSE_SECS).clamp(0.0, 1.0);
-        mat.emissive = LinearRgba::new(0.38, 0.24, 0.05, 1.0) * (2.2 + 10.0 * k);
+        let flash = (pulse.0 / PULSE_SECS).clamp(0.0, 1.0);
+        let hover_k = if hover.0 { 1.0 } else { 0.0 };
+        let gain = 1.6 + 1.4 * breath + 6.0 * hover_k + 12.0 * flash;
+        if let Some(mut mat) = mats.get_mut(&handle.0) {
+            mat.emissive = EMISSIVE_IDLE * gain;
+        }
+        let scale = 1.0 + 0.07 * hover_k + 0.12 * flash;
+        tf.scale = Vec3::splat(scale);
     }
 }
 
