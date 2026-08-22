@@ -164,6 +164,7 @@ Load only the relevant doc when entering a subsystem — do not load all of them
 | `docs/design.md` | **The contract** — wire, mapping, invariants |
 | `docs/LIMEN.md` | Product thesis, rings, gestures, builder order |
 | `docs/gotchas.md` | **Any subsystem change — grep it first** |
+| `docs/assets.md` | Blender / glTF generation brief — look bible, variants, budgets |
 | `BACKLOG.md` | Slice ledger |
 | `draft/EVAL.md` | Why the draft's wire chapter was rewritten |
 | `vendor/apexos-protocol/UPSTREAM.md` | Protocol pin |
