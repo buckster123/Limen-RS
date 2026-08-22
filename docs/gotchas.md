@@ -63,3 +63,12 @@
   render-and-look loop). `art/blender/` here is the reference
   implementation; don't rediscover the pipeline from scratch. Never
   `read_homefile` through the MCP socket — it kills the addon server.
+
+- **Runtime glTF lives under workspace `assets/`.** `limen-app` points
+  `AssetPlugin.file_path` at that folder (via `CARGO_MANIFEST_DIR`). Gold
+  class is `phenomena/orb/gold_v1/`. Don't copy glbs into `crates/`.
+
+- **Bevy hides BLEND meshes behind specular transmission.** Inner wisps use
+  `AlphaMode::Blend`; the shell's transmission pass runs first, so the fire
+  vanishes. Desktop degrades the shell to tinted `AlphaMode::Blend` (same
+  Quest note on gold_v1). Don't expect Cycles glass to survive unmodified.
