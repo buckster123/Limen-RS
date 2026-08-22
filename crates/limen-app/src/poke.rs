@@ -25,8 +25,17 @@ pub fn grant(action: u64, nonce: u64) -> HumanAct {
 
 /// Print one `ClientEvent::UserApproval` JSON object on stderr, nothing else
 /// on that line so it stays greppable among Bevy logs.
-pub fn emit_grant(action: u64, nonce: u64) {
-    eprintln!("{}", grant(action, nonce).to_json());
+pub fn emit_decision(action: u64, nonce: u64, granted: bool) {
+    let act = if granted {
+        grant(action, nonce)
+    } else {
+        HumanAct::Approve {
+            action,
+            nonce,
+            granted: false,
+        }
+    };
+    eprintln!("{}", act.to_json());
 }
 
 /// Analytic ray–sphere test. `dir` need not be unit. Hits behind the origin
@@ -58,6 +67,19 @@ mod tests {
     use super::*;
     use apexos_protocol::ClientEvent;
     use bevy::math::Vec3;
+
+    #[test]
+    fn deny_json_still_carries_nonce() {
+        let j = HumanAct::Approve {
+            action: FAKE_ACTION,
+            nonce: FAKE_NONCE,
+            granted: false,
+        }
+        .to_json();
+        let v: serde_json::Value = serde_json::from_str(&j).unwrap();
+        assert_eq!(v["granted"], false);
+        assert_eq!(v["nonce"].as_u64(), Some(FAKE_NONCE));
+    }
 
     #[test]
     fn grant_json_is_user_approval_with_nonce() {
