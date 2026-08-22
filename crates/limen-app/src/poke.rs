@@ -10,6 +10,7 @@ use limen::HumanAct;
 pub const FAKE_ACTION: u64 = 1;
 pub const FAKE_NONCE: u64 = 2_026_082_202;
 
+#[cfg(test)]
 pub const ORB_RADIUS: f32 = 0.055;
 
 /// Grant the fake pending. Always carries `nonce` (gotcha: omit it and agentd

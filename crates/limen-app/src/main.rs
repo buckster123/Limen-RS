@@ -5,21 +5,40 @@
 
 mod poke;
 
+use std::path::PathBuf;
+
+use bevy::gltf::GltfAssetLabel;
 use bevy::log::LogPlugin;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::window::PresentMode;
+use bevy::world_serialization::WorldInstanceReady;
 
-use poke::{emit_grant, FAKE_ACTION, FAKE_NONCE, ORB_RADIUS};
+use poke::{emit_grant, FAKE_ACTION, FAKE_NONCE};
+
+/// Fable's P0 gold_v1 — caustic glass (the poke orb).
+const ORB_GLB: &str = "phenomena/orb/gold_v1/limen_orb_gold_v1.glb";
+/// gold_v2 liquid metal — desktop fake-head stand-in. Keeper for a later class.
+const HEAD_GLB: &str = "phenomena/orb/gold_v2/limen_orb_gold_v2.glb";
 
 const HEAD_POS: Vec3 = Vec3::new(0.0, 1.32, 0.0);
-const ORB_POS: Vec3 = Vec3::new(0.0, 1.22, -0.42);
-const LEFT_HAND_POS: Vec3 = Vec3::new(-0.22, 1.08, -0.18);
-const RIGHT_HAND_POS: Vec3 = Vec3::new(0.22, 1.08, -0.18);
-const HEAD_RADIUS: f32 = 0.11;
-const HAND_RADIUS: f32 = 0.035;
+const ORB_POS: Vec3 = Vec3::new(0.08, 1.24, -0.32);
+const LEFT_HAND_POS: Vec3 = Vec3::new(-0.28, 1.05, -0.18);
+const RIGHT_HAND_POS: Vec3 = Vec3::new(0.28, 1.05, -0.18);
+const HAND_RADIUS: f32 = 0.04;
+/// Authored radius of the gold glbs (0.09 m diameter).
+const GLB_RADIUS: f32 = 0.045;
+/// Scale v2 up to a head-sized presence. Scale v1 so the filaments actually read.
+const HEAD_SCALE: f32 = 0.12 / GLB_RADIUS;
+const ORB_SCALE: f32 = 0.11 / GLB_RADIUS;
 const PULSE_SECS: f32 = 0.35;
-const EMISSIVE_IDLE: LinearRgba = LinearRgba::new(0.38, 0.24, 0.05, 1.0);
+
+fn workspace_assets() -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets")
+        .to_string_lossy()
+        .into_owned()
+}
 
 fn main() {
     let mut app = App::new();
@@ -37,6 +56,10 @@ fn main() {
             .set(LogPlugin {
                 filter: format!("{},limen_app=info", bevy::log::DEFAULT_FILTER),
                 ..default()
+            })
+            .set(AssetPlugin {
+                file_path: workspace_assets(),
+                ..default()
             }),
     )
     .add_plugins(MeshPickingPlugin)
@@ -50,7 +73,8 @@ fn main() {
         Update,
         (
             poke_from_space,
-            breathe_orb,
+            decay_pulse,
+            sync_orb_clips,
             quit_on_escape,
             f12_shot,
             auto_shot,
@@ -76,6 +100,23 @@ struct OrbPulse(f32);
 #[derive(Component)]
 struct OrbHover(bool);
 
+#[derive(Component, Clone)]
+struct OrbClips {
+    graph: Handle<AnimationGraph>,
+    idle: AnimationNodeIndex,
+    hover: AnimationNodeIndex,
+    grant: AnimationNodeIndex,
+}
+
+#[derive(Component)]
+struct HeadProxy;
+
+#[derive(Component, Clone)]
+struct HeadClips {
+    graph: Handle<AnimationGraph>,
+    idle: AnimationNodeIndex,
+}
+
 #[derive(Resource)]
 struct AutoShot {
     path: String,
@@ -85,28 +126,42 @@ fn spawn_rig(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
 ) {
     commands.spawn(AmbientLight {
         color: Color::srgb(0.55, 0.48, 0.40),
-        brightness: 120.0,
+        brightness: 220.0,
         ..default()
     });
     commands.spawn((
         DirectionalLight {
             color: Color::srgb(1.0, 0.94, 0.82),
-            illuminance: 2_400.0,
+            illuminance: 5_500.0,
             shadow_maps_enabled: false,
             ..default()
         },
         Transform::default().looking_to(Vec3::new(-0.35, -0.8, -0.45), Vec3::Y),
     ));
+    // Fill so the transmissive shell has something to refract. A void reads as a
+    // black marble — same note as gold_v2's README (image lighting).
+    commands.spawn((
+        PointLight {
+            color: Color::srgb(1.0, 0.93, 0.82),
+            intensity: 120_000.0,
+            range: 4.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(0.35, 1.55, 0.45),
+    ));
 
     commands.spawn((
         Camera3d::default(),
         MeshPickingCamera,
-        Transform::from_xyz(0.48, 1.40, 0.52).looking_at(ORB_POS, Vec3::Y),
+        Transform::from_xyz(0.58, 1.42, 0.62).looking_at(Vec3::new(0.0, 1.26, -0.18), Vec3::Y),
         Projection::Perspective(PerspectiveProjection {
-            fov: 42.0_f32.to_radians(),
+            fov: 40.0_f32.to_radians(),
             near: 0.05,
             far: 40.0,
             ..default()
@@ -117,8 +172,8 @@ fn spawn_rig(
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(6.0, 0.02, 6.0))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.09, 0.08, 0.07),
-            perceptual_roughness: 0.92,
+            base_color: Color::srgb(0.28, 0.22, 0.16),
+            perceptual_roughness: 0.85,
             metallic: 0.0,
             ..default()
         })),
@@ -127,16 +182,31 @@ fn spawn_rig(
     ));
 
     commands.spawn((
-        Mesh3d(meshes.add(Sphere::new(HEAD_RADIUS))),
+        Mesh3d(meshes.add(Cuboid::new(5.0, 2.6, 0.04))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.22, 0.18, 0.16),
-            perceptual_roughness: 0.72,
-            metallic: 0.04,
+            base_color: Color::srgb(0.42, 0.36, 0.30),
+            perceptual_roughness: 0.92,
+            metallic: 0.0,
             ..default()
         })),
-        Transform::from_translation(HEAD_POS),
+        Transform::from_xyz(-0.15, 1.25, -1.35),
         Pickable::IGNORE,
     ));
+
+    let (head_graph, head_nodes) = AnimationGraph::from_clips([
+        asset_server.load(GltfAssetLabel::Animation(0).from_asset(HEAD_GLB))
+    ]);
+    commands
+        .spawn((
+            HeadProxy,
+            HeadClips {
+                graph: graphs.add(head_graph),
+                idle: head_nodes[0],
+            },
+            WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(HEAD_GLB))),
+            Transform::from_translation(HEAD_POS).with_scale(Vec3::splat(HEAD_SCALE)),
+        ))
+        .observe(on_head_scene_ready);
 
     commands.spawn((
         Mesh3d(meshes.add(Sphere::new(HAND_RADIUS))),
@@ -162,6 +232,11 @@ fn spawn_rig(
         Pickable::IGNORE,
     ));
 
+    let (graph, nodes) = AnimationGraph::from_clips([
+        asset_server.load(GltfAssetLabel::Animation(0).from_asset(ORB_GLB)), // idle
+        asset_server.load(GltfAssetLabel::Animation(1).from_asset(ORB_GLB)), // hover
+        asset_server.load(GltfAssetLabel::Animation(2).from_asset(ORB_GLB)), // grant
+    ]);
     commands
         .spawn((
             GoldOrb {
@@ -170,23 +245,22 @@ fn spawn_rig(
             },
             OrbPulse(0.0),
             OrbHover(false),
-            Pickable::default(),
-            Mesh3d(meshes.add(Sphere::new(ORB_RADIUS))),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: Color::srgb(0.83, 0.65, 0.22),
-                perceptual_roughness: 0.28,
-                metallic: 0.92,
-                emissive: EMISSIVE_IDLE * 2.2,
-                ..default()
-            })),
-            Transform::from_translation(ORB_POS),
+            OrbClips {
+                graph: graphs.add(graph),
+                idle: nodes[0],
+                hover: nodes[1],
+                grant: nodes[2],
+            },
+            WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(ORB_GLB))),
+            Transform::from_translation(ORB_POS).with_scale(Vec3::splat(ORB_SCALE)),
         ))
+        .observe(on_orb_scene_ready)
         .observe(on_orb_over)
         .observe(on_orb_out)
         .observe(on_orb_click);
 
     bevy::log::info!(
-        "desktop debug: hover the gold orb (it brightens), click or Space to grant. Esc quits. F12 shots."
+        "desktop debug: gold_v2 head, gold_v1 glass orb. Hover / click / Space grants. Esc quits. F12 shots."
     );
 }
 
@@ -196,14 +270,135 @@ fn grant_orb(orb: &GoldOrb, pulse: &mut OrbPulse) {
     bevy::log::info!("granted action={} nonce={}", orb.action, orb.nonce);
 }
 
-fn on_orb_over(over: On<Pointer<Over>>, mut hovers: Query<&mut OrbHover>) {
-    if let Ok(mut hover) = hovers.get_mut(over.entity) {
+fn orb_root(
+    start: Entity,
+    orbs: &Query<(), With<GoldOrb>>,
+    parents: &Query<&ChildOf>,
+) -> Option<Entity> {
+    let mut e = start;
+    loop {
+        if orbs.contains(e) {
+            return Some(e);
+        }
+        let Ok(parent) = parents.get(e) else {
+            return None;
+        };
+        e = parent.parent();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn on_orb_scene_ready(
+    ready: On<WorldInstanceReady>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    clips: Query<&OrbClips>,
+    mut players: Query<&mut AnimationPlayer>,
+    meshes: Query<(), With<Mesh3d>>,
+    names: Query<&Name>,
+    parents: Query<&ChildOf>,
+    mat_handles: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+) {
+    let Ok(clips) = clips.get(ready.entity) else {
+        return;
+    };
+    for child in children.iter_descendants(ready.entity) {
+        if let Ok(mut player) = players.get_mut(child) {
+            player.play(clips.idle).repeat();
+            commands
+                .entity(child)
+                .insert(AnimationGraphHandle(clips.graph.clone()));
+        }
+        let name = gltf_name(child, &names, &parents);
+        let shell = name.contains("limen_orb_gold_v1_shell") || name == "limen_orb_gold_v1";
+        let fire = name.contains("wisp") || name.contains("core");
+        if meshes.contains(child) {
+            // Poke the glass shell; inner wisps would steal hits and flicker hover.
+            commands.entity(child).insert(if shell {
+                Pickable::default()
+            } else {
+                Pickable::IGNORE
+            });
+        }
+        // Bevy draws specular transmission *before* alpha blend, so the BLEND
+        // wisps are invisible through the shell. Desktop degrades to tinted
+        // glass (same note as gold_v1 README / Quest). Inner fire stays emissive.
+        if let Ok(handle) = mat_handles.get(child) {
+            if let Some(mut mat) = mats.get_mut(&handle.0) {
+                if shell {
+                    mat.specular_transmission = 0.0;
+                    mat.alpha_mode = AlphaMode::Blend;
+                    mat.base_color = Color::srgba(0.93, 0.88, 0.78, 0.14);
+                    mat.perceptual_roughness = 0.08;
+                } else if fire {
+                    mat.emissive = LinearRgba::new(1.0, 0.72, 0.28, 1.0) * 12.0;
+                }
+            }
+        }
+    }
+}
+
+fn on_head_scene_ready(
+    ready: On<WorldInstanceReady>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    clips: Query<&HeadClips, With<HeadProxy>>,
+    mut players: Query<&mut AnimationPlayer>,
+    meshes: Query<(), With<Mesh3d>>,
+) {
+    let Ok(clips) = clips.get(ready.entity) else {
+        return;
+    };
+    for child in children.iter_descendants(ready.entity) {
+        if let Ok(mut player) = players.get_mut(child) {
+            player.play(clips.idle).repeat();
+            commands
+                .entity(child)
+                .insert(AnimationGraphHandle(clips.graph.clone()));
+        }
+        if meshes.contains(child) {
+            commands.entity(child).insert(Pickable::IGNORE);
+        }
+    }
+}
+
+fn gltf_name(mut e: Entity, names: &Query<&Name>, parents: &Query<&ChildOf>) -> String {
+    loop {
+        if let Ok(n) = names.get(e) {
+            return n.as_str().to_owned();
+        }
+        let Ok(parent) = parents.get(e) else {
+            return String::new();
+        };
+        e = parent.parent();
+    }
+}
+
+fn on_orb_over(
+    over: On<Pointer<Over>>,
+    orbs: Query<(), With<GoldOrb>>,
+    parents: Query<&ChildOf>,
+    mut hovers: Query<&mut OrbHover>,
+) {
+    let Some(root) = orb_root(over.entity, &orbs, &parents) else {
+        return;
+    };
+    if let Ok(mut hover) = hovers.get_mut(root) {
         hover.0 = true;
     }
 }
 
-fn on_orb_out(out: On<Pointer<Out>>, mut hovers: Query<&mut OrbHover>) {
-    if let Ok(mut hover) = hovers.get_mut(out.entity) {
+fn on_orb_out(
+    out: On<Pointer<Out>>,
+    orbs: Query<(), With<GoldOrb>>,
+    parents: Query<&ChildOf>,
+    mut hovers: Query<&mut OrbHover>,
+) {
+    let Some(root) = orb_root(out.entity, &orbs, &parents) else {
+        return;
+    };
+    if let Ok(mut hover) = hovers.get_mut(root) {
         hover.0 = false;
     }
 }
@@ -211,15 +406,20 @@ fn on_orb_out(out: On<Pointer<Out>>, mut hovers: Query<&mut OrbHover>) {
 fn on_orb_click(
     click: On<Pointer<Click>>,
     orbs: Query<&GoldOrb>,
+    markers: Query<(), With<GoldOrb>>,
+    parents: Query<&ChildOf>,
     mut pulses: Query<&mut OrbPulse>,
 ) {
     if click.button != PointerButton::Primary {
         return;
     }
-    let Ok(orb) = orbs.get(click.entity) else {
+    let Some(root) = orb_root(click.entity, &markers, &parents) else {
         return;
     };
-    let Ok(mut pulse) = pulses.get_mut(click.entity) else {
+    let Ok(orb) = orbs.get(root) else {
+        return;
+    };
+    let Ok(mut pulse) = pulses.get_mut(root) else {
         return;
     };
     grant_orb(orb, &mut pulse);
@@ -234,28 +434,38 @@ fn poke_from_space(keys: Res<ButtonInput<KeyCode>>, mut q: Query<(&GoldOrb, &mut
     }
 }
 
-fn breathe_orb(
-    time: Res<Time>,
-    mut q: Query<(
-        &mut OrbPulse,
-        &OrbHover,
-        &MeshMaterial3d<StandardMaterial>,
-        &mut Transform,
-    )>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-) {
+fn decay_pulse(time: Res<Time>, mut q: Query<&mut OrbPulse>) {
     let dt = time.delta_secs();
-    let breath = 0.55 + 0.45 * (time.elapsed_secs() * 1.7).sin();
-    for (mut pulse, hover, handle, mut tf) in &mut q {
+    for mut pulse in &mut q {
         pulse.0 = (pulse.0 - dt).max(0.0);
-        let flash = (pulse.0 / PULSE_SECS).clamp(0.0, 1.0);
-        let hover_k = if hover.0 { 1.0 } else { 0.0 };
-        let gain = 1.6 + 1.4 * breath + 6.0 * hover_k + 12.0 * flash;
-        if let Some(mut mat) = mats.get_mut(&handle.0) {
-            mat.emissive = EMISSIVE_IDLE * gain;
+    }
+}
+
+fn sync_orb_clips(
+    orbs: Query<(Entity, &OrbHover, &OrbPulse, &OrbClips)>,
+    children: Query<&Children>,
+    mut players: Query<&mut AnimationPlayer>,
+) {
+    for (root, hover, pulse, clips) in &orbs {
+        for child in children.iter_descendants(root) {
+            let Ok(mut player) = players.get_mut(child) else {
+                continue;
+            };
+            if pulse.0 > 0.0 {
+                if !player.is_playing_animation(clips.grant) {
+                    player.stop_all();
+                    player.start(clips.grant);
+                }
+            } else if hover.0 {
+                if !player.is_playing_animation(clips.hover) {
+                    player.stop_all();
+                    player.play(clips.hover).repeat();
+                }
+            } else if !player.is_playing_animation(clips.idle) || player.all_finished() {
+                player.stop_all();
+                player.play(clips.idle).repeat();
+            }
         }
-        let scale = 1.0 + 0.07 * hover_k + 0.12 * flash;
-        tf.scale = Vec3::splat(scale);
     }
 }
 

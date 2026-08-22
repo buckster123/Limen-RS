@@ -330,9 +330,12 @@ with transmission + emissive + a 1K caustic map.
    in `limen-app` at 1:1 metres, clips play, tri count is in budget, folder
    README is honest about WGSL leftovers.
 
-First drop we actually need in-engine: **gold orb, three variants, `idle` +
-`hover` + `grant`**. Everything else can stay look-dev stills until we
-say go.
+**Picked (2026-08-22):** gold class = **v1 caustic glass** (loaded in
+`limen-app`). v2 liquid metal is a keeper for a later class. v3 wet pearl
+stays on disk as the organic alternate.
+
+First in-engine drop is done: gold_v1 `idle` / `hover` / `grant`. Copper /
+violet and the other kinds stay look-dev until we say go.
 
 ---
 

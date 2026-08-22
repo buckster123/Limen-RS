@@ -49,7 +49,7 @@ cargo test -p limen
 cargo run -p limen-app
 ```
 
-Hover the gold orb (it brightens), then click — or press Space.
+Hover the gold orb (caustic-glass v1), then click — or press Space.
 `HumanAct::Approve` JSON (with `nonce`) prints on stderr.
 No headset required. The Quest binary is S9.
 
