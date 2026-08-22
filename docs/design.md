@@ -145,6 +145,7 @@ Reconnect: exponential backoff (ui-slint pattern, 2s→30s). Wait for a new
 | `LIMEN_TOKEN` | unset | session token if 3e login is skipped (dev only, never committed) |
 | `LIMEN_USER` / `LIMEN_PIN` | unset | 3e login when `LIMEN_TOKEN` is absent |
 | `LIMEN_WS` | derived | `ws://host:8787/ws` override |
+| `LIMEN_PROMPT` | unset | desktop: send this `user_prompt` after `session_init`; Enter uses it too |
 | `RUST_LOG` | `limen=info` | tracing |
 
 Tokens live in the headset keystore / desktop env, never in the repo.
@@ -168,8 +169,20 @@ Tokio runtime on a **side thread**. Bevy owns main. `parse_frame` is the only
 WS text entry. Unset `LIMEN_AGENTD` is an honest "no node" (weather stills,
 title `Limen · no node`) — never a fake connected sky. A live greeting
 settles weather and titles `Limen · session N`. `agent_thinking` shimmers;
-`error` is one violet pulse. Ribbon / orb round-trip are later slices.
-Poke still prints JSON on stderr until S5.
+`error` is one violet pulse. Poke still prints JSON on stderr until S5.
+
+## Ribbon (S4)
+
+`agent_text` deltas write a **world-space strip** of light slightly off-gaze
+— UI glyphs rendered to an offscreen `Camera3d` texture, that texture on a
+3D silk quad. Not a HUD panel, not markdown chrome. Long copy wraps on the
+strip; display caps at 720 chars (oldest falls off) until the helix fold.
+`turn_complete` finishes the write-head pulse.
+
+Desktop: **Enter** sends `user_prompt` (canned, or `LIMEN_PROMPT`) once a
+session exists. **R** replays a local sentence without claiming a node.
+`LIMEN_SHOT` with no node seeds the same sentence so the PNG shows a strip.
+Orb round-trip is S5.
 
 ## Invariants
 

@@ -1,7 +1,9 @@
-//! WS ingest. Bevy owns main; this module runs a tokio runtime on a side thread.
+//! WS ingest + a thin outbound for desktop-debug prompts.
 //!
-//! S3: login (optional) + `session_init` + weather intents. Poke still stays
-//! on stderr until S5. Never `#[tokio::main]`.
+//! Bevy owns main; this module runs a tokio runtime on a side thread.
+//! S3: login + `session_init` + weather. S4: `user_prompt` out so the ribbon
+//! can write from a live turn. Poke still stays on stderr until S5.
+//! Never `#[tokio::main]`.
 
 use std::sync::{mpsc, Mutex};
 use std::thread;
@@ -11,6 +13,8 @@ use bevy::prelude::Resource;
 use futures_util::{SinkExt, StreamExt};
 use limen::{parse_frame, HumanAct, InboundFrame, StreamMapper};
 use serde_json::Value;
+use tokio::sync::mpsc as tokio_mpsc;
+use tokio_tungstenite::tungstenite::Message;
 
 const BACKOFF_MIN: u64 = 2;
 const BACKOFF_MAX: u64 = 30;
@@ -27,6 +31,18 @@ pub enum NetEvent {
 #[derive(Resource)]
 pub struct NetInbox {
     rx: Mutex<mpsc::Receiver<NetEvent>>,
+}
+
+/// Bevy → net thread. JSON is a `ClientEvent`; S4 only sends `user_prompt`.
+#[derive(Resource, Clone)]
+pub struct NetOutbox {
+    tx: tokio_mpsc::UnboundedSender<String>,
+}
+
+impl NetOutbox {
+    pub fn send_act(&self, act: &HumanAct) -> Result<(), &'static str> {
+        self.tx.send(act.to_json()).map_err(|_| "net thread gone")
+    }
 }
 
 impl NetInbox {
@@ -46,8 +62,9 @@ impl NetInbox {
 }
 
 /// Spawn the net thread. Safe to call before `App::run`.
-pub fn boot() -> NetInbox {
+pub fn boot() -> (NetInbox, NetOutbox) {
     let (tx, rx) = mpsc::channel();
+    let (out_tx, out_rx) = tokio_mpsc::unbounded_channel();
     thread::Builder::new()
         .name("limen-net".into())
         .spawn(move || {
@@ -56,10 +73,10 @@ pub fn boot() -> NetInbox {
                 .enable_all()
                 .build()
                 .expect("tokio runtime");
-            rt.block_on(connect_loop(tx));
+            rt.block_on(connect_loop(tx, out_rx));
         })
         .expect("limen-net thread");
-    NetInbox { rx: Mutex::new(rx) }
+    (NetInbox { rx: Mutex::new(rx) }, NetOutbox { tx: out_tx })
 }
 
 #[derive(Debug, Clone)]
@@ -118,7 +135,10 @@ pub fn redact_ws(url: &str) -> String {
     }
 }
 
-async fn connect_loop(tx: mpsc::Sender<NetEvent>) {
+async fn connect_loop(
+    tx: mpsc::Sender<NetEvent>,
+    mut out_rx: tokio_mpsc::UnboundedReceiver<String>,
+) {
     let cfg = NetCfg::from_env();
     if cfg.http_base.is_none() && cfg.ws_override.is_none() {
         let _ = tx.send(NetEvent::Gone {
@@ -131,7 +151,7 @@ async fn connect_loop(tx: mpsc::Sender<NetEvent>) {
     let mut backoff = BACKOFF_MIN;
     let mut last_session: Option<u64> = None;
     loop {
-        match one_session(&cfg, last_session, &tx).await {
+        match one_session(&cfg, last_session, &tx, &mut out_rx).await {
             Ok(session_id) => {
                 last_session = Some(session_id);
                 backoff = BACKOFF_MIN;
@@ -156,6 +176,7 @@ async fn one_session(
     cfg: &NetCfg,
     last_session: Option<u64>,
     tx: &mpsc::Sender<NetEvent>,
+    out_rx: &mut tokio_mpsc::UnboundedReceiver<String>,
 ) -> Result<u64, String> {
     let token = resolve_token(cfg)?;
     let ws = cfg
@@ -175,53 +196,74 @@ async fn one_session(
     if let Some(id) = last_session {
         let hello = HumanAct::HelloResume { session: id }.to_json();
         eprintln!("limen-net: hello resume_session={id}");
-        write
-            .send(tokio_tungstenite::tungstenite::Message::Text(hello.into()))
-            .await
-            .ok();
+        write.send(Message::Text(hello.into())).await.ok();
     }
 
     let mut mapper = StreamMapper::new();
     let mut session_id = 0_u64;
+    let mut pending: Vec<String> = Vec::new();
 
-    while let Some(msg) = read.next().await {
-        let msg = msg.map_err(|e| format!("ws read: {e}"))?;
-        let text = match msg {
-            tokio_tungstenite::tungstenite::Message::Text(t) => t.to_string(),
-            tokio_tungstenite::tungstenite::Message::Close(_) => {
-                return Err("ws closed".into());
-            }
-            _ => continue,
-        };
-        match parse_frame(&text) {
-            InboundFrame::SessionInit {
-                session_id: id,
-                history,
-            } => {
-                session_id = id;
-                eprintln!(
-                    "limen-net: session_init session_id={id} history={}",
-                    history.len()
-                );
-                let _ = tx.send(NetEvent::SessionInit {
-                    session_id: id,
-                    history_len: history.len(),
-                });
-                for intent in mapper.apply_frame(&InboundFrame::SessionInit {
-                    session_id: id,
-                    history,
-                }) {
-                    let _ = tx.send(NetEvent::Intent(intent));
+    loop {
+        tokio::select! {
+            biased;
+            msg = read.next() => {
+                let Some(msg) = msg else {
+                    break;
+                };
+                let msg = msg.map_err(|e| format!("ws read: {e}"))?;
+                let text = match msg {
+                    Message::Text(t) => t.to_string(),
+                    Message::Close(_) => {
+                        return Err("ws closed".into());
+                    }
+                    _ => continue,
+                };
+                match parse_frame(&text) {
+                    InboundFrame::SessionInit {
+                        session_id: id,
+                        history,
+                    } => {
+                        session_id = id;
+                        eprintln!(
+                            "limen-net: session_init session_id={id} history={}",
+                            history.len()
+                        );
+                        let _ = tx.send(NetEvent::SessionInit {
+                            session_id: id,
+                            history_len: history.len(),
+                        });
+                        for intent in mapper.apply_frame(&InboundFrame::SessionInit {
+                            session_id: id,
+                            history,
+                        }) {
+                            let _ = tx.send(NetEvent::Intent(intent));
+                        }
+                        for json in pending.drain(..) {
+                            write.send(Message::Text(json.into())).await.ok();
+                        }
+                    }
+                    frame @ InboundFrame::Event(_) => {
+                        for intent in mapper.apply_frame(&frame) {
+                            let _ = tx.send(NetEvent::Intent(intent));
+                        }
+                    }
+                    InboundFrame::Undecodable { type_tag, error } => {
+                        eprintln!("limen-net: undecodable type={type_tag} err={error}");
+                        let _ = tx.send(NetEvent::Undecodable { type_tag, error });
+                    }
                 }
             }
-            frame @ InboundFrame::Event(_) => {
-                for intent in mapper.apply_frame(&frame) {
-                    let _ = tx.send(NetEvent::Intent(intent));
+            out = out_rx.recv() => {
+                let Some(json) = out else {
+                    return Err("outbox closed".into());
+                };
+                let n = json.len();
+                eprintln!("limen-net: outbound {n} bytes");
+                if session_id == 0 {
+                    pending.push(json);
+                } else {
+                    write.send(Message::Text(json.into())).await.ok();
                 }
-            }
-            InboundFrame::Undecodable { type_tag, error } => {
-                eprintln!("limen-net: undecodable type={type_tag} err={error}");
-                let _ = tx.send(NetEvent::Undecodable { type_tag, error });
             }
         }
     }
