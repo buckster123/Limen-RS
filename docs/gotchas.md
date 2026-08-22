@@ -57,3 +57,9 @@
 - **Only the orb is pickable.** Floor, fake head, and hand proxies are
   `Pickable::IGNORE`. Don't let them steal the poke. The camera needs
   `MeshPickingCamera` while `MeshPickingSettings.require_markers` is true.
+- **Blender asset work: load the `blender-forge` skill first.**
+  `~/.claude/skills/blender-forge/` owns the pipeline (socket driver,
+  `bforge.py`, Blender 5.x slotted-action + NLA-export gotchas, the
+  render-and-look loop). `art/blender/` here is the reference
+  implementation; don't rediscover the pipeline from scratch. Never
+  `read_homefile` through the MCP socket — it kills the addon server.
