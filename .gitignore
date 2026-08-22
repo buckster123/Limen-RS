@@ -12,3 +12,7 @@ local.properties
 *.aab
 *.iml
 .idea/
+
+# blender backup files
+*.blend1
+*.blend2
