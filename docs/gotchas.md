@@ -50,9 +50,15 @@
   Don't import `bevy` from the core lib.
 
 - **Desktop poke is stderr JSON until S5.** S3 opens WS for ingest
-  (`session_init` + weather). A gold-orb click still prints
-  `HumanAct::Approve` on stderr and does **not** send `user_approval` yet.
-  Don't treat a poke as a live grant.
+  (`session_init` + weather). S4 sends `user_prompt` on Enter so the ribbon
+  can write. A gold-orb click still prints `HumanAct::Approve` on stderr
+  and does **not** send `user_approval` yet. Don't treat a poke as a live grant.
+
+- **Ribbon text is not a HUD.** Glyphs render to an offscreen `Camera3d`
+  (`UiTargetCamera` + `RenderTarget::Image`, render layer 1) and live on a
+  3D strip in the room. Don't parent `Text` to the window camera — that's
+  chrome. Don't add a `Camera2d` unless the `2d` Bevy feature is on; it has
+  no render graph in this crate.
 
 - **No node is a still sky.** Unset `LIMEN_AGENTD` must not fake connected
   weather. Title `Limen · no node`, ambient down. A 401 is "login required"

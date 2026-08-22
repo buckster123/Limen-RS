@@ -1,6 +1,6 @@
 //! Desktop-debug grant. Pure enough to unit-test; the Bevy face just calls it.
 //!
-//! S2 has no WS. A poke prints `HumanAct::Approve` JSON on stderr. S3 will send
+//! S2 has no WS. A poke prints `HumanAct::Approve` JSON on stderr. S5 will send
 //! that same JSON as a `ClientEvent`.
 
 use limen::HumanAct;

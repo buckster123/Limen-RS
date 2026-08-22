@@ -1,10 +1,11 @@
-//! Limen desktop debug (S2). Fake head, two hand proxies, one gold orb.
+//! Limen desktop debug. Fake head, two hand proxies, gold orb, thought ribbon.
 //!
-//! Bevy owns main — never `#[tokio::main]`. No WS, no Palm, no OpenXR.
+//! Bevy owns main — never `#[tokio::main]`. No Palm, no OpenXR.
 //! `crates/limen` stays Bevy-free.
 
 mod net;
 mod poke;
+mod ribbon;
 
 use std::path::PathBuf;
 
@@ -15,10 +16,11 @@ use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::window::PresentMode;
 use bevy::world_serialization::WorldInstanceReady;
 
-use limen::PhenomenonIntent;
+use limen::{HumanAct, PhenomenonIntent};
 use poke::{emit_grant, FAKE_ACTION, FAKE_NONCE};
 
-use net::{NetEvent, NetInbox};
+use net::{NetEvent, NetInbox, NetOutbox};
+use ribbon::RibbonBuf;
 
 /// Fable's P0 gold_v1 — caustic glass (the poke orb).
 const ORB_GLB: &str = "phenomena/orb/gold_v1/limen_orb_gold_v1.glb";
@@ -27,8 +29,12 @@ const HEAD_GLB: &str = "phenomena/orb/gold_v2/limen_orb_gold_v2.glb";
 
 const HEAD_POS: Vec3 = Vec3::new(0.0, 1.32, 0.0);
 const ORB_POS: Vec3 = Vec3::new(0.08, 1.24, -0.32);
+const CAMERA_POS: Vec3 = Vec3::new(0.58, 1.42, 0.62);
+const LOOK_AT: Vec3 = Vec3::new(0.0, 1.26, -0.18);
 const LEFT_HAND_POS: Vec3 = Vec3::new(-0.28, 1.05, -0.18);
 const RIGHT_HAND_POS: Vec3 = Vec3::new(0.28, 1.05, -0.18);
+/// Desktop-debug prompt when Enter is pressed and LIMEN_PROMPT is unset.
+const DESKTOP_PROMPT: &str = "Greet this room in one short sentence. Do not use tools.";
 const HAND_RADIUS: f32 = 0.04;
 /// Authored radius of the gold glbs (0.09 m diameter).
 const GLB_RADIUS: f32 = 0.045;
@@ -71,23 +77,30 @@ fn main() {
         require_markers: true,
         ..default()
     })
-    .insert_resource(ClearColor(Color::srgb(0.045, 0.038, 0.032)))
-    .insert_resource(net::boot())
-    .insert_resource(Weather::default())
-    .add_systems(Startup, spawn_rig)
-    .add_systems(
-        Update,
-        (
-            drain_net,
-            apply_weather,
-            poke_from_space,
-            decay_pulse,
-            sync_orb_clips,
-            quit_on_escape,
-            f12_shot,
-            auto_shot,
-        ),
-    );
+    .insert_resource(ClearColor(Color::srgb(0.045, 0.038, 0.032)));
+    let (inbox, outbox) = net::boot();
+    app.insert_resource(inbox)
+        .insert_resource(outbox)
+        .insert_resource(Weather::default())
+        .insert_resource(ribbon::seed_for_shot())
+        .add_systems(Startup, spawn_rig)
+        .add_systems(
+            Update,
+            (
+                drain_net,
+                apply_weather,
+                ribbon::sync,
+                ribbon::demo_from_r,
+                prompt_from_enter,
+                send_limen_prompt,
+                poke_from_space,
+                decay_pulse,
+                sync_orb_clips,
+                quit_on_escape,
+                f12_shot,
+                auto_shot,
+            ),
+        );
 
     if let Ok(path) = std::env::var("LIMEN_SHOT") {
         app.insert_resource(AutoShot { path });
@@ -159,6 +172,7 @@ fn spawn_rig(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
 ) {
@@ -192,7 +206,7 @@ fn spawn_rig(
     commands.spawn((
         Camera3d::default(),
         MeshPickingCamera,
-        Transform::from_xyz(0.58, 1.42, 0.62).looking_at(Vec3::new(0.0, 1.26, -0.18), Vec3::Y),
+        Transform::from_translation(CAMERA_POS).looking_at(LOOK_AT, Vec3::Y),
         Projection::Perspective(PerspectiveProjection {
             fov: 40.0_f32.to_radians(),
             near: 0.05,
@@ -225,6 +239,14 @@ fn spawn_rig(
         Transform::from_xyz(-0.15, 1.25, -1.35),
         Pickable::IGNORE,
     ));
+
+    ribbon::spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        CAMERA_POS,
+    );
 
     let (head_graph, head_nodes) = AnimationGraph::from_clips([
         asset_server.load(GltfAssetLabel::Animation(0).from_asset(HEAD_GLB))
@@ -293,11 +315,11 @@ fn spawn_rig(
         .observe(on_orb_click);
 
     bevy::log::info!(
-        "desktop debug: gold_v2 head, gold_v1 glass orb. Hover / click / Space grants. Esc quits. F12 shots."
+        "desktop debug: gold_v2 head, gold_v1 glass orb, thought ribbon. Hover / click / Space grants. Enter prompts the node. R replays a local ribbon. Esc quits. F12 shots."
     );
 }
 
-fn drain_net(inbox: Res<NetInbox>, mut weather: ResMut<Weather>) {
+fn drain_net(inbox: Res<NetInbox>, mut weather: ResMut<Weather>, mut ribbon: ResMut<RibbonBuf>) {
     for ev in inbox.drain(32) {
         match ev {
             NetEvent::Gone { reason } => {
@@ -311,11 +333,24 @@ fn drain_net(inbox: Res<NetInbox>, mut weather: ResMut<Weather>) {
             } => {
                 weather.kind = WeatherKind::Settled;
                 weather.session_id = Some(session_id);
+                ribbon.clear();
                 bevy::log::info!("weather settled session={session_id} history={history_len}");
             }
             NetEvent::Intent(intent) => match intent {
-                PhenomenonIntent::WeatherSettle { .. } | PhenomenonIntent::RibbonFinish => {
+                PhenomenonIntent::WeatherSettle { .. } => {
                     weather.kind = WeatherKind::Settled;
+                }
+                PhenomenonIntent::RibbonFinish => {
+                    weather.kind = WeatherKind::Settled;
+                    ribbon.finish();
+                }
+                PhenomenonIntent::RibbonAppend { delta } => {
+                    ribbon.append(&delta);
+                    bevy::log::info!(
+                        "ribbon append +{} now={}",
+                        delta.chars().count(),
+                        ribbon.text.chars().count()
+                    );
                 }
                 PhenomenonIntent::WeatherThinking { .. } => {
                     weather.kind = WeatherKind::Thinking;
@@ -326,13 +361,56 @@ fn drain_net(inbox: Res<NetInbox>, mut weather: ResMut<Weather>) {
                     weather.error_t = 0.6;
                 }
                 other => {
-                    bevy::log::debug!("intent (S3 ignores visually): {other:?}");
+                    bevy::log::debug!("intent (later slice): {other:?}");
                 }
             },
             NetEvent::Undecodable { type_tag, error } => {
                 bevy::log::warn!("undecodable type={type_tag} err={error}");
             }
         }
+    }
+}
+
+fn prompt_from_enter(
+    keys: Res<ButtonInput<KeyCode>>,
+    weather: Res<Weather>,
+    outbox: Res<NetOutbox>,
+) {
+    if !(keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter)) {
+        return;
+    }
+    send_prompt(&weather, &outbox, None);
+}
+
+fn send_limen_prompt(mut done: Local<bool>, weather: Res<Weather>, outbox: Res<NetOutbox>) {
+    if *done || weather.session_id.is_none() {
+        return;
+    }
+    let Ok(text) = std::env::var("LIMEN_PROMPT") else {
+        return;
+    };
+    if text.is_empty() {
+        return;
+    }
+    *done = true;
+    send_prompt(&weather, &outbox, Some(text));
+}
+
+fn send_prompt(weather: &Weather, outbox: &NetOutbox, override_text: Option<String>) {
+    if weather.session_id.is_none() {
+        bevy::log::warn!("no node — not sending prompt");
+        return;
+    }
+    let text = override_text.unwrap_or_else(|| {
+        std::env::var("LIMEN_PROMPT")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| DESKTOP_PROMPT.to_owned())
+    });
+    let n = text.chars().count();
+    match outbox.send_act(&HumanAct::Prompt { text }) {
+        Ok(()) => bevy::log::info!("user_prompt chars={n}"),
+        Err(e) => bevy::log::warn!("user_prompt not sent: {e}"),
     }
 }
 

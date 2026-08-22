@@ -8,7 +8,7 @@ pass (house doctrine #5). Notes carry the date and the evidence.
 - [x] **S0 — bootstrap**: repo, CLAUDE.md, contract, vendored `apexos-protocol`, CI
 - [x] **S1 — core**: `InboundFrame`, `HumanAct`, Event→intent, orb class, wake/latch
 - [x] **S2 — desktop debug**: window + fake hands + a gold orb you can poke — 2026-08-22, PR #1, live poke on desktop
-- [ ] **S3 — WS**: 3e login + `session_init` + weather against a live agentd
+- [x] **S3 — WS**: 3e login + `session_init` + weather against a live agentd — 2026-08-22, PR #6, live `session_init` session_id=2 on 127.0.0.1:18787
 - [ ] **S4 — ribbon**: `agent_text` as a world-space strip
 - [ ] **S5 — approval**: orb round-trip with nonce, gold + violet
 - [ ] **S6 — plate + tone**: workspace image fetch + spatial audio
