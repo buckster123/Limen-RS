@@ -49,10 +49,14 @@
 - **Bevy types stay in `limen-app`.** `crates/limen` is engine-agnostic (D5).
   Don't import `bevy` from the core lib.
 
-- **Desktop poke is stderr JSON.** S2 has no WS. A gold-orb click (or Space)
-  prints `HumanAct::Approve` (with `nonce`) on stderr. Don't treat that as a
-  live grant. Hover must brighten the orb — a dead sphere means picking is
-  broken, not that S2 "doesn't react yet."
+- **Desktop poke is stderr JSON until S5.** S3 opens WS for ingest
+  (`session_init` + weather). A gold-orb click still prints
+  `HumanAct::Approve` on stderr and does **not** send `user_approval` yet.
+  Don't treat a poke as a live grant.
+
+- **No node is a still sky.** Unset `LIMEN_AGENTD` must not fake connected
+  weather. Title `Limen · no node`, ambient down. A 401 is "login required"
+  (`LIMEN_TOKEN` or `LIMEN_USER`+`LIMEN_PIN`), not a crash.
 
 - **Only the orb is pickable.** Floor, fake head, and hand proxies are
   `Pickable::IGNORE`. Don't let them steal the poke. The camera needs

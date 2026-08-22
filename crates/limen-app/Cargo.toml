@@ -8,7 +8,12 @@ description = "Limen-RS desktop debug face — fake head, hands, gold orb."
 
 [dependencies]
 bevy.workspace = true
+futures-util = "0.3"
 limen = { path = "../limen" }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = "0.26"
+ureq = { version = "2", default-features = false, features = ["json"] }
 
 [dev-dependencies]
 apexos-protocol = { workspace = true }

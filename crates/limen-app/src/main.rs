@@ -3,6 +3,7 @@
 //! Bevy owns main — never `#[tokio::main]`. No WS, no Palm, no OpenXR.
 //! `crates/limen` stays Bevy-free.
 
+mod net;
 mod poke;
 
 use std::path::PathBuf;
@@ -14,7 +15,10 @@ use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy::window::PresentMode;
 use bevy::world_serialization::WorldInstanceReady;
 
+use limen::PhenomenonIntent;
 use poke::{emit_grant, FAKE_ACTION, FAKE_NONCE};
+
+use net::{NetEvent, NetInbox};
 
 /// Fable's P0 gold_v1 — caustic glass (the poke orb).
 const ORB_GLB: &str = "phenomena/orb/gold_v1/limen_orb_gold_v1.glb";
@@ -68,10 +72,14 @@ fn main() {
         ..default()
     })
     .insert_resource(ClearColor(Color::srgb(0.045, 0.038, 0.032)))
+    .insert_resource(net::boot())
+    .insert_resource(Weather::default())
     .add_systems(Startup, spawn_rig)
     .add_systems(
         Update,
         (
+            drain_net,
+            apply_weather,
             poke_from_space,
             decay_pulse,
             sync_orb_clips,
@@ -120,6 +128,31 @@ struct HeadClips {
 #[derive(Resource)]
 struct AutoShot {
     path: String,
+}
+
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug)]
+enum WeatherKind {
+    Gone,
+    Settled,
+    Thinking,
+    Error,
+}
+
+#[derive(Resource)]
+struct Weather {
+    kind: WeatherKind,
+    error_t: f32,
+    session_id: Option<u64>,
+}
+
+impl Default for Weather {
+    fn default() -> Self {
+        Self {
+            kind: WeatherKind::Gone,
+            error_t: 0.0,
+            session_id: None,
+        }
+    }
 }
 
 fn spawn_rig(
@@ -262,6 +295,106 @@ fn spawn_rig(
     bevy::log::info!(
         "desktop debug: gold_v2 head, gold_v1 glass orb. Hover / click / Space grants. Esc quits. F12 shots."
     );
+}
+
+fn drain_net(inbox: Res<NetInbox>, mut weather: ResMut<Weather>) {
+    for ev in inbox.drain(32) {
+        match ev {
+            NetEvent::Gone { reason } => {
+                bevy::log::warn!("node gone: {reason}");
+                weather.kind = WeatherKind::Gone;
+                weather.session_id = None;
+            }
+            NetEvent::SessionInit {
+                session_id,
+                history_len,
+            } => {
+                weather.kind = WeatherKind::Settled;
+                weather.session_id = Some(session_id);
+                bevy::log::info!("weather settled session={session_id} history={history_len}");
+            }
+            NetEvent::Intent(intent) => match intent {
+                PhenomenonIntent::WeatherSettle { .. } | PhenomenonIntent::RibbonFinish => {
+                    weather.kind = WeatherKind::Settled;
+                }
+                PhenomenonIntent::WeatherThinking { .. } => {
+                    weather.kind = WeatherKind::Thinking;
+                }
+                PhenomenonIntent::WeatherError { message } => {
+                    bevy::log::warn!("weather error: {message}");
+                    weather.kind = WeatherKind::Error;
+                    weather.error_t = 0.6;
+                }
+                other => {
+                    bevy::log::debug!("intent (S3 ignores visually): {other:?}");
+                }
+            },
+            NetEvent::Undecodable { type_tag, error } => {
+                bevy::log::warn!("undecodable type={type_tag} err={error}");
+            }
+        }
+    }
+}
+
+fn apply_weather(
+    time: Res<Time>,
+    mut weather: ResMut<Weather>,
+    mut clear: ResMut<ClearColor>,
+    mut ambient: Query<&mut AmbientLight>,
+    mut windows: Query<&mut Window>,
+) {
+    if weather.error_t > 0.0 {
+        weather.error_t = (weather.error_t - time.delta_secs()).max(0.0);
+        if weather.error_t == 0.0 && weather.kind == WeatherKind::Error {
+            weather.kind = WeatherKind::Settled;
+        }
+    }
+    let t = time.elapsed_secs();
+    let (clear_c, amb_color, amb_bright, title) = match weather.kind {
+        WeatherKind::Gone => (
+            Color::srgb(0.012, 0.01, 0.016),
+            Color::srgb(0.16, 0.14, 0.16),
+            28.0,
+            "Limen · no node".to_owned(),
+        ),
+        WeatherKind::Settled => (
+            Color::srgb(0.045, 0.038, 0.032),
+            Color::srgb(0.55, 0.48, 0.40),
+            220.0,
+            weather
+                .session_id
+                .map(|id| format!("Limen · session {id}"))
+                .unwrap_or_else(|| "Limen · connected".into()),
+        ),
+        WeatherKind::Thinking => {
+            let pulse = 0.5 + 0.5 * (t * 3.2).sin();
+            (
+                Color::srgb(0.06, 0.06, 0.07),
+                Color::srgb(0.62, 0.62, 0.70),
+                180.0 + 90.0 * pulse,
+                weather
+                    .session_id
+                    .map(|id| format!("Limen · session {id} · thinking"))
+                    .unwrap_or_else(|| "Limen · thinking".into()),
+            )
+        }
+        WeatherKind::Error => (
+            Color::srgb(0.12, 0.04, 0.16),
+            Color::srgb(0.45, 0.22, 0.55),
+            280.0,
+            "Limen · error".into(),
+        ),
+    };
+    clear.0 = clear_c;
+    if let Ok(mut light) = ambient.single_mut() {
+        light.color = amb_color;
+        light.brightness = amb_bright;
+    }
+    if let Ok(mut window) = windows.single_mut() {
+        if window.title != title {
+            window.title = title;
+        }
+    }
 }
 
 fn grant_orb(orb: &GoldOrb, pulse: &mut OrbPulse) {
