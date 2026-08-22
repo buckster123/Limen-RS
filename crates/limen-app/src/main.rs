@@ -16,15 +16,21 @@ use bevy::world_serialization::WorldInstanceReady;
 
 use poke::{emit_grant, FAKE_ACTION, FAKE_NONCE};
 
-/// Fable's P0 gold_v1 — caustic glass. v2 liquid-metal is a keeper, not this poke orb.
+/// Fable's P0 gold_v1 — caustic glass (the poke orb).
 const ORB_GLB: &str = "phenomena/orb/gold_v1/limen_orb_gold_v1.glb";
+/// gold_v2 liquid metal — desktop fake-head stand-in. Keeper for a later class.
+const HEAD_GLB: &str = "phenomena/orb/gold_v2/limen_orb_gold_v2.glb";
 
 const HEAD_POS: Vec3 = Vec3::new(0.0, 1.32, 0.0);
-const ORB_POS: Vec3 = Vec3::new(0.0, 1.22, -0.42);
-const LEFT_HAND_POS: Vec3 = Vec3::new(-0.22, 1.08, -0.18);
-const RIGHT_HAND_POS: Vec3 = Vec3::new(0.22, 1.08, -0.18);
-const HEAD_RADIUS: f32 = 0.11;
-const HAND_RADIUS: f32 = 0.035;
+const ORB_POS: Vec3 = Vec3::new(0.08, 1.24, -0.32);
+const LEFT_HAND_POS: Vec3 = Vec3::new(-0.28, 1.05, -0.18);
+const RIGHT_HAND_POS: Vec3 = Vec3::new(0.28, 1.05, -0.18);
+const HAND_RADIUS: f32 = 0.04;
+/// Authored radius of the gold glbs (0.09 m diameter).
+const GLB_RADIUS: f32 = 0.045;
+/// Scale v2 up to a head-sized presence. Scale v1 so the filaments actually read.
+const HEAD_SCALE: f32 = 0.12 / GLB_RADIUS;
+const ORB_SCALE: f32 = 0.11 / GLB_RADIUS;
 const PULSE_SECS: f32 = 0.35;
 
 fn workspace_assets() -> String {
@@ -102,6 +108,15 @@ struct OrbClips {
     grant: AnimationNodeIndex,
 }
 
+#[derive(Component)]
+struct HeadProxy;
+
+#[derive(Component, Clone)]
+struct HeadClips {
+    graph: Handle<AnimationGraph>,
+    idle: AnimationNodeIndex,
+}
+
 #[derive(Resource)]
 struct AutoShot {
     path: String,
@@ -144,9 +159,9 @@ fn spawn_rig(
     commands.spawn((
         Camera3d::default(),
         MeshPickingCamera,
-        Transform::from_xyz(0.30, 1.32, 0.18).looking_at(ORB_POS, Vec3::Y),
+        Transform::from_xyz(0.58, 1.42, 0.62).looking_at(Vec3::new(0.0, 1.26, -0.18), Vec3::Y),
         Projection::Perspective(PerspectiveProjection {
-            fov: 38.0_f32.to_radians(),
+            fov: 40.0_f32.to_radians(),
             near: 0.05,
             far: 40.0,
             ..default()
@@ -178,17 +193,20 @@ fn spawn_rig(
         Pickable::IGNORE,
     ));
 
-    commands.spawn((
-        Mesh3d(meshes.add(Sphere::new(HEAD_RADIUS))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.22, 0.18, 0.16),
-            perceptual_roughness: 0.72,
-            metallic: 0.04,
-            ..default()
-        })),
-        Transform::from_translation(HEAD_POS),
-        Pickable::IGNORE,
-    ));
+    let (head_graph, head_nodes) = AnimationGraph::from_clips([
+        asset_server.load(GltfAssetLabel::Animation(0).from_asset(HEAD_GLB))
+    ]);
+    commands
+        .spawn((
+            HeadProxy,
+            HeadClips {
+                graph: graphs.add(head_graph),
+                idle: head_nodes[0],
+            },
+            WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(HEAD_GLB))),
+            Transform::from_translation(HEAD_POS).with_scale(Vec3::splat(HEAD_SCALE)),
+        ))
+        .observe(on_head_scene_ready);
 
     commands.spawn((
         Mesh3d(meshes.add(Sphere::new(HAND_RADIUS))),
@@ -234,7 +252,7 @@ fn spawn_rig(
                 grant: nodes[2],
             },
             WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(ORB_GLB))),
-            Transform::from_translation(ORB_POS),
+            Transform::from_translation(ORB_POS).with_scale(Vec3::splat(ORB_SCALE)),
         ))
         .observe(on_orb_scene_ready)
         .observe(on_orb_over)
@@ -242,7 +260,7 @@ fn spawn_rig(
         .observe(on_orb_click);
 
     bevy::log::info!(
-        "desktop debug: gold_v1 caustic glass. Hover / click / Space grants. Esc quits. F12 shots."
+        "desktop debug: gold_v2 head, gold_v1 glass orb. Hover / click / Space grants. Esc quits. F12 shots."
     );
 }
 
@@ -317,6 +335,30 @@ fn on_orb_scene_ready(
                     mat.emissive = LinearRgba::new(1.0, 0.72, 0.28, 1.0) * 12.0;
                 }
             }
+        }
+    }
+}
+
+fn on_head_scene_ready(
+    ready: On<WorldInstanceReady>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    clips: Query<&HeadClips, With<HeadProxy>>,
+    mut players: Query<&mut AnimationPlayer>,
+    meshes: Query<(), With<Mesh3d>>,
+) {
+    let Ok(clips) = clips.get(ready.entity) else {
+        return;
+    };
+    for child in children.iter_descendants(ready.entity) {
+        if let Ok(mut player) = players.get_mut(child) {
+            player.play(clips.idle).repeat();
+            commands
+                .entity(child)
+                .insert(AnimationGraphHandle(clips.graph.clone()));
+        }
+        if meshes.contains(child) {
+            commands.entity(child).insert(Pickable::IGNORE);
         }
     }
 }
